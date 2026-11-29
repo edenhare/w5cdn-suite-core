@@ -3,7 +3,9 @@
  * with XXE protection and automatic session-key refresh.
  */
 
-import { baseCallsign } from "./sanitize";
+import fs from "node:fs";
+import path from "node:path";
+import { baseCallsign, utcNowIso } from "./sanitize";
 
 const QRZ_URL = "https://xmldata.qrz.com/xml/current/";
 const CALLOOK_URL = "https://callook.info";
@@ -276,5 +278,70 @@ export class CallsignLookupClient {
       email: "",
       message: `No record found for ${call}.`,
     };
+  }
+}
+
+export const SHARED_OPERATORS_CACHE_FILENAME = "operators-cache.json";
+
+interface SharedCachedOperatorEntry {
+  result: CallsignLookupResult;
+  cached_at: string;
+}
+
+export function readSharedOperatorCache(
+  sharedDir: string | null | undefined,
+  rawCallsign: string,
+  ttlDays = 30
+): CallsignLookupResult | null {
+  if (!sharedDir) return null;
+  const call = baseCallsign(String(rawCallsign || "").trim().toUpperCase());
+  if (!call) return null;
+  const filePath = path.join(sharedDir, SHARED_OPERATORS_CACHE_FILENAME);
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return null;
+    const map = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Record<string, SharedCachedOperatorEntry>;
+    const entry = map?.[call];
+    if (!entry || !entry.result?.found) return null;
+    const ageMs = Date.now() - Date.parse(entry.cached_at || "");
+    const maxAgeMs = Math.max(1, ttlDays) * 86_400_000;
+    if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) return null;
+    return {
+      ...entry.result,
+      source: "cache",
+      from_cache: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSharedOperatorCache(
+  sharedDir: string | null | undefined,
+  result: CallsignLookupResult
+): void {
+  if (!sharedDir || !result?.found) return;
+  const call = baseCallsign(String(result.callsign || "").trim().toUpperCase());
+  if (!call) return;
+  const filePath = path.join(sharedDir, SHARED_OPERATORS_CACHE_FILENAME);
+  try {
+    fs.mkdirSync(sharedDir, { recursive: true });
+    let map: Record<string, SharedCachedOperatorEntry> = {};
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+        if (parsed && typeof parsed === "object") {
+          map = parsed as Record<string, SharedCachedOperatorEntry>;
+        }
+      } catch {
+        map = {};
+      }
+    }
+    map[call] = {
+      result: { ...result, callsign: call },
+      cached_at: utcNowIso(),
+    };
+    fs.writeFileSync(filePath, JSON.stringify(map, null, 2) + "\n", "utf-8");
+  } catch {
+    // Non-fatal if sharedDir is read-only
   }
 }

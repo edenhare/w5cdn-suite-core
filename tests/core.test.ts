@@ -34,6 +34,7 @@ import {
   inferBandFromFreq,
   launchInstalledSuiteApp,
   loadConfigFile,
+  loadSuiteWindowState,
   normalizeArrlHx,
   normalizeCallsign,
   parseArrlRadiogramFileText,
@@ -43,6 +44,7 @@ import {
   parseHxFlags,
   pointToRouteMetrics,
   pointToSegmentDistanceMiles,
+  readSharedOperatorCache,
   readSharedSuitePreferences,
   registerInstalledSuiteApp,
   resolveCockpitTheme,
@@ -59,15 +61,17 @@ import {
   sanitizeSuitePreferences,
   sanitizeText,
   sanitizeUpperSlug,
+  saveSuiteWindowState,
   syncRadiogramToFolder,
   utcNowIso,
   wrapArrlWords,
+  writeSharedOperatorCache,
   writeSharedSuitePreferences,
 } from "../src/index";
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.4.0");
+    expect(SUITE_CORE_VERSION).toBe("0.5.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
@@ -537,6 +541,40 @@ describe("arrl radiogram formatting, parsing, printing & file sync", () => {
         includeDefaultInstallRoots: false,
       });
       expect(afterUninstall.otherApps.map((a) => a.id)).toEqual(["RadioPlanner"]);
+
+      // 6. Window state persistence & shared operator lookup cache
+      const defWin = loadSuiteWindowState(tmp, { width: 1400, height: 880 });
+      expect(defWin).toEqual({ width: 1400, height: 880, isMaximized: false });
+      saveSuiteWindowState(tmp, { width: 1600, height: 960, x: 120, y: 80, isMaximized: true });
+      const loadedWin = loadSuiteWindowState(tmp);
+      expect(loadedWin).toEqual({ width: 1600, height: 960, x: 120, y: 80, isMaximized: true });
+
+      expect(readSharedOperatorCache(sharedDir, "W5CDN", 30)).toBeNull();
+      writeSharedOperatorCache(sharedDir, {
+        found: true,
+        source: "qrz",
+        callsign: "W5CDN",
+        name: "EDEN HARE",
+        address: "100 MAIN ST",
+        city: "TYLER",
+        state: "TX",
+        zip: "75701",
+        city_state_zip: "TYLER, TX 75701",
+        county: "SMITH",
+        qth: "TYLER, TX",
+        grid: "EM22",
+        lat: 32.35,
+        lon: -95.3,
+        country: "USA",
+        license_class: "EXTRA",
+        email: "w5cdn@example.org",
+      });
+      const cachedOp = readSharedOperatorCache(sharedDir, "w5cdn/p", 30);
+      expect(cachedOp?.found).toBe(true);
+      expect(cachedOp?.source).toBe("cache");
+      expect(cachedOp?.from_cache).toBe(true);
+      expect(cachedOp?.name).toBe("EDEN HARE");
+      expect(cachedOp?.grid).toBe("EM22");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
