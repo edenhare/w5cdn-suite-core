@@ -4,8 +4,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ARL_TEXTS,
+  DEFAULT_SUITE_PREFERENCES,
   MONO_FONT_STACKS,
   SUITE_CORE_VERSION,
+  SUITE_PREFERENCE_GROUPS,
   SUITE_THEMES,
   UI_FONT_STACKS,
   NwsWeatherService,
@@ -33,10 +35,12 @@ import {
   normalizeCallsign,
   parseArrlRadiogramFileText,
   parseConfigText,
+  parseDmrTalkgroupsSpec,
   parseFrequencyMhz,
   parseHxFlags,
   pointToRouteMetrics,
   pointToSegmentDistanceMiles,
+  readSharedSuitePreferences,
   resolveCockpitTheme,
   resolveMonoFont,
   resolveSuitePaths,
@@ -48,16 +52,18 @@ import {
   sanitizeHttpUrl,
   sanitizeSlug,
   sanitizeSuitePanelLayout,
+  sanitizeSuitePreferences,
   sanitizeText,
   sanitizeUpperSlug,
   syncRadiogramToFolder,
   utcNowIso,
   wrapArrlWords,
+  writeSharedSuitePreferences,
 } from "../src/index";
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.2.0");
+    expect(SUITE_CORE_VERSION).toBe("0.3.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
@@ -170,6 +176,51 @@ describe("suitePaths & appearance", () => {
     );
     expect(layout.queues).toEqual({ visible: false, position: "right" });
     expect(layout.vfo).toEqual({ visible: false });
+
+    // Shared Suite Preferences & Grouping
+    expect(SUITE_PREFERENCE_GROUPS).toHaveLength(4);
+    expect(DEFAULT_SUITE_PREFERENCES.operator_call).toBe("W5CDN");
+    const tmpPrefDir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-prefs-"));
+    try {
+      const cfgFile = path.join(tmpPrefDir, "shared", "config.txt");
+      const written = writeSharedSuitePreferences(cfgFile, {
+        operator_call: "k5exp",
+        home_grid: "em22ab",
+        home_county: "Cherokee",
+        home_state: "tx",
+        lookup_cache_ttl_days: 45,
+        nts_start_msg_number: 500,
+        nts_default_precedence: "P",
+        nts_default_hx: "hxc",
+        nts_default_print_layout: "2up",
+        nts_auto_sync_interval_sec: 15,
+        net_default_signal_report: "59+20",
+        net_roll_call_sort: "callsign_alpha",
+        rp_default_corridor_width_miles: 40,
+        rp_default_proximity_radius_miles: 75,
+        rp_default_dmr_talkgroups: "Local 9=9:1,Statewide=3148:2",
+      });
+      expect(written.operator_call).toBe("K5EXP");
+      expect(written.home_grid).toBe("EM22ab");
+      expect(written.home_state).toBe("TX");
+      expect(written.nts_start_msg_number).toBe(500);
+      expect(written.nts_default_print_layout).toBe("2up");
+
+      const reloaded = readSharedSuitePreferences(cfgFile);
+      expect(reloaded.operator_call).toBe("K5EXP");
+      expect(reloaded.lookup_cache_ttl_days).toBe(45);
+      expect(reloaded.net_roll_call_sort).toBe("callsign_alpha");
+      expect(reloaded.rp_default_corridor_width_miles).toBe(40);
+
+      const tgs = parseDmrTalkgroupsSpec(reloaded.rp_default_dmr_talkgroups);
+      expect(tgs).toEqual([
+        { name: "Local 9", id: "9", timeSlot: 1 },
+        { name: "Statewide", id: "3148", timeSlot: 2 },
+      ]);
+      expect(sanitizeSuitePreferences({ lookup_cache_ttl_days: 9999 }).lookup_cache_ttl_days).toBe(365);
+    } finally {
+      fs.rmSync(tmpPrefDir, { recursive: true, force: true });
+    }
   });
 });
 
