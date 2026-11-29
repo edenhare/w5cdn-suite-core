@@ -91,6 +91,45 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Post PR check summary
+        if: always() && github.event_name == 'pull_request' && inputs.release_tag == ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+        with:
+          script: |
+            const icon = (s) => (s === 'success' ? '✅ Passed' : s === 'failure' ? '❌ Failed' : `⏭️ ${s || 'Skipped'}`);
+            const testRes = process.env.TEST_RESULT;
+            const secRes = process.env.SECURITY_RESULT;
+            const allPassed = testRes === 'success' && secRes === 'success';
+            const { owner, repo } = context.repo;
+            const prNumber = context.payload.pull_request.number;
+            const shortSha = (context.payload.pull_request.head?.sha || context.sha).slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const marker = '<!-- w5cdn-suite-core-ci-summary -->';
+            const body = [
+              marker,
+              allPassed
+                ? '### ✅ W5CDN Suite Core — CI & Security Gate Passed'
+                : '### ❌ W5CDN Suite Core — CI & Security Gate Failed',
+              '',
+              '| Check | Status | Details |',
+              '| :--- | :--- | :--- |',
+              `| **TypeScript & Vitest Matrix** | ${icon(testRes)} | Ubuntu & Windows (Node 22 LTS), version consistency, V8 coverage gate |`,
+              `| **Security & Dependency Audit** | ${icon(secRes)} | \`npm audit --omit=dev --audit-level=high\` |`,
+              '',
+              `Commit: \`${shortSha}\` • [View workflow run](${runUrl})`,
+            ].join('\n');
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number: prNumber });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
+            }
+
       - name: Verify all test and security jobs succeeded
         run: |
           if [ "${{ needs.test.result }}" != "success" ]; then

@@ -25,11 +25,14 @@ import {
   currentUtcCompact,
   currentUtcDateShort,
   deleteRadiogramFile,
+  discoverInstalledSuiteApps,
   formatArrlBookText,
   formatArrlRadiogramText,
   getDefaultOsAppDataDir,
+  getDefaultSuiteInstallRoots,
   haversineMiles,
   inferBandFromFreq,
+  launchInstalledSuiteApp,
   loadConfigFile,
   normalizeArrlHx,
   normalizeCallsign,
@@ -41,6 +44,7 @@ import {
   pointToRouteMetrics,
   pointToSegmentDistanceMiles,
   readSharedSuitePreferences,
+  registerInstalledSuiteApp,
   resolveCockpitTheme,
   resolveMonoFont,
   resolveSuitePaths,
@@ -63,7 +67,7 @@ import {
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.3.0");
+    expect(SUITE_CORE_VERSION).toBe("0.4.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
@@ -401,5 +405,140 @@ describe("arrl radiogram formatting, parsing, printing & file sync", () => {
     const offlineStateRes = await offlineNws.getAlertsForStates(["TX"]);
     expect(offlineStateRes.online).toBe(false);
     expect((await offlineNws.getAlertsForStates([])).count).toBe(0);
+  });
+
+  it("discovers only installed sibling W5CDN apps, hides switcher when 0 others exist, and launches installed apps", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-launcher-"));
+    try {
+      const sharedDir = path.join(tmp, "shared");
+      const installRoot = path.join(tmp, "Programs", "W5CDN");
+      const workspaceParent = path.join(tmp, "workspaces");
+      fs.mkdirSync(sharedDir, { recursive: true });
+      fs.mkdirSync(installRoot, { recursive: true });
+      fs.mkdirSync(workspaceParent, { recursive: true });
+
+      expect(getDefaultSuiteInstallRoots("win32", { LOCALAPPDATA: "C:\\Local", ProgramFiles: "C:\\PF" }).length).toBeGreaterThanOrEqual(2);
+      expect(getDefaultSuiteInstallRoots("linux", {}).length).toBeGreaterThanOrEqual(2);
+
+      // 1. When no other apps are installed -> visible: false, otherApps: []
+      const emptyDiscovery = discoverInstalledSuiteApps({
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        workspaceParentDir: workspaceParent,
+        includeDefaultInstallRoots: false,
+      });
+      expect(emptyDiscovery.visible).toBe(false);
+      expect(emptyDiscovery.otherApps).toEqual([]);
+
+      // 2. Install ONLY Net Logger (packaged exe) — RadioPlanner is missing -> only Net Logger returned
+      const netLoggerExe = path.join(installRoot, "NetLogger", "W5CDN Net Logger.exe");
+      fs.mkdirSync(path.dirname(netLoggerExe), { recursive: true });
+      fs.writeFileSync(netLoggerExe, "binary");
+
+      const oneAppDiscovery = discoverInstalledSuiteApps({
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        workspaceParentDir: workspaceParent,
+        includeDefaultInstallRoots: false,
+      });
+      expect(oneAppDiscovery.visible).toBe(true);
+      expect(oneAppDiscovery.otherApps.map((a) => a.id)).toEqual(["Net-Logger"]);
+      expect(oneAppDiscovery.otherApps[0].mode).toBe("packaged");
+
+      // Missing app (RadioPlanner) cannot be launched
+      const missingLaunch = launchInstalledSuiteApp("RadioPlanner", {
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        workspaceParentDir: workspaceParent,
+        includeDefaultInstallRoots: false,
+      });
+      expect(missingLaunch.ok).toBe(false);
+
+      // Current app (NTS) cannot launch itself
+      const selfLaunch = launchInstalledSuiteApp("NTS", {
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        includeDefaultInstallRoots: false,
+      });
+      expect(selfLaunch.ok).toBe(false);
+
+      // 3. Add RadioPlanner as a sibling source workspace -> both Net-Logger and RadioPlanner returned
+      const rpRepo = path.join(workspaceParent, "w5cdn-radio-planner");
+      fs.mkdirSync(path.join(rpRepo, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(rpRepo, "package.json"),
+        JSON.stringify({ name: "w5cdn-radio-planner", version: "0.3.2" })
+      );
+
+      registerInstalledSuiteApp({
+        sharedDir,
+        appId: "RadioPlanner",
+        mode: "source",
+        launchPath: rpRepo,
+        version: "0.3.2",
+      });
+
+      const twoAppDiscovery = discoverInstalledSuiteApps({
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        workspaceParentDir: workspaceParent,
+        includeDefaultInstallRoots: false,
+      });
+      expect(twoAppDiscovery.visible).toBe(true);
+      expect(twoAppDiscovery.otherApps.map((a) => a.id)).toEqual(["Net-Logger", "RadioPlanner"]);
+
+      // 4. Launch packaged and source apps via mock spawn
+      const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
+      const mockSpawn = ((cmd: string, args: readonly string[]) => {
+        spawned.push({ cmd, args });
+        return { unref: () => {} } as unknown as ReturnType<typeof import("node:child_process").spawn>;
+      }) as typeof import("node:child_process").spawn;
+
+      const resPkg = launchInstalledSuiteApp(
+        "Net-Logger",
+        {
+          currentAppId: "NTS",
+          sharedDir,
+          installRoots: [installRoot],
+          workspaceParentDir: workspaceParent,
+          includeDefaultInstallRoots: false,
+        },
+        mockSpawn
+      );
+      expect(resPkg.ok).toBe(true);
+      expect(spawned[0].cmd).toBe(netLoggerExe);
+
+      const resSrc = launchInstalledSuiteApp(
+        "RadioPlanner",
+        {
+          currentAppId: "NTS",
+          sharedDir,
+          installRoots: [installRoot],
+          workspaceParentDir: workspaceParent,
+          includeDefaultInstallRoots: false,
+        },
+        mockSpawn
+      );
+      expect(resSrc.ok).toBe(true);
+      expect(spawned[1].args).toEqual([rpRepo]);
+
+      // 5. If Net Logger exe is uninstalled/deleted, it immediately disappears from discovery
+      fs.rmSync(netLoggerExe, { force: true });
+      const afterUninstall = discoverInstalledSuiteApps({
+        currentAppId: "NTS",
+        sharedDir,
+        installRoots: [installRoot],
+        workspaceParentDir: workspaceParent,
+        includeDefaultInstallRoots: false,
+      });
+      expect(afterUninstall.otherApps.map((a) => a.id)).toEqual(["RadioPlanner"]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
