@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+dist-artifacts/
+*.tgz
+*.log
+.env
+config.txt
+*.db
+*.bak

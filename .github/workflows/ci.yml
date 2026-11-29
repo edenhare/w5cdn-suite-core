@@ -1,0 +1,155 @@
+name: CI & Package Releases
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "Optional vX.Y.Z tag to build and publish a GitHub Release for"
+        required: false
+        type: string
+        default: ""
+      skip_checks:
+        description: "Skip redundant test/security re-runs when called after a verified Release PR merge"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: TypeScript & Vitest (${{ matrix.os }})
+    if: inputs.skip_checks != true
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || '' }}
+
+      - name: Set up Node.js 22 LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify version consistency, TypeScript build, and Vitest coverage gate
+        run: |
+          node scripts/bump-version.mjs --check
+          npm run typecheck
+          npm run build
+          npm run test:cov
+
+  security:
+    name: Security & Dependency Audit
+    if: inputs.skip_checks != true
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || '' }}
+
+      - name: Set up Node.js 22 LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production dependency CVE audit
+        run: npm audit --omit=dev --audit-level=high
+
+  all-checks-passed:
+    name: Required PR Merge Gate
+    needs: [test, security]
+    if: always() && inputs.skip_checks != true
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify all test and security jobs succeeded
+        run: |
+          if [ "${{ needs.test.result }}" != "success" ]; then
+            echo "TypeScript & Vitest matrix failed (${{ needs.test.result }})."
+            exit 1
+          fi
+          if [ "${{ needs.security.result }}" != "success" ]; then
+            echo "Security & dependency audit failed (${{ needs.security.result }})."
+            exit 1
+          fi
+          echo "All TypeScript tests, coverage, and security gates passed."
+
+  release:
+    name: Publish GitHub Release & Package Tarball
+    needs: [all-checks-passed]
+    if: >-
+      always() &&
+      (needs.all-checks-passed.result == 'success' ||
+       (inputs.skip_checks == true && inputs.release_tag != '')) &&
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v'))
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+
+    steps:
+      - name: Checkout full Git history for changelog generation
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Set up Node.js 22 LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Build package and create npm tarball + SHA256SUMS.txt
+        run: |
+          npm ci
+          npm run build
+          mkdir -p dist-artifacts
+          npm pack --pack-destination dist-artifacts
+          node scripts/generate-changelog.mjs \
+            --version "${RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --to "${RELEASE_TAG}" \
+            --output dist-artifacts/CHANGELOG.md
+          (cd dist-artifacts && sha256sum *.tgz > SHA256SUMS.txt)
+          cat dist-artifacts/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: W5CDN Suite Core ${{ env.RELEASE_TAG }}
+          body_path: dist-artifacts/CHANGELOG.md
+          files: |
+            dist-artifacts/*.tgz
+            dist-artifacts/CHANGELOG.md
+            dist-artifacts/SHA256SUMS.txt
+          generate_release_notes: false

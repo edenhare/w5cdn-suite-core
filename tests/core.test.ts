@@ -1,0 +1,262 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ARL_TEXTS,
+  MONO_FONT_STACKS,
+  SUITE_CORE_VERSION,
+  SUITE_THEMES,
+  UI_FONT_STACKS,
+  baseCallsign,
+  buildPrintableHtml,
+  buildRadiogramFilename,
+  buildServiceMessageDraft,
+  clampCallsignFontSize,
+  clampUiFontSize,
+  cleanSingleLine,
+  cleanUpper,
+  computeArrlCheck,
+  computeHxbExpiryIso,
+  csvSafeCell,
+  currentUtcCompact,
+  currentUtcDateShort,
+  deleteRadiogramFile,
+  formatArrlBookText,
+  formatArrlRadiogramText,
+  getDefaultOsAppDataDir,
+  inferBandFromFreq,
+  loadConfigFile,
+  normalizeArrlHx,
+  normalizeCallsign,
+  parseArrlRadiogramFileText,
+  parseConfigText,
+  parseFrequencyMhz,
+  parseHxFlags,
+  resolveCockpitTheme,
+  resolveMonoFont,
+  resolveSuitePaths,
+  resolveUiFont,
+  safeChildPath,
+  sanitizeFilename,
+  sanitizeFolderPath,
+  sanitizeHost,
+  sanitizeHttpUrl,
+  sanitizeSlug,
+  sanitizeSuitePanelLayout,
+  sanitizeText,
+  sanitizeUpperSlug,
+  syncRadiogramToFolder,
+  utcNowIso,
+  wrapArrlWords,
+} from "../src/index";
+
+describe("sanitize & frequency helpers", () => {
+  it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
+    expect(SUITE_CORE_VERSION).toBe("0.1.0");
+    expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
+    expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
+    expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
+    expect(sanitizeText("Line1\nLine2\x00", 100)).toBe("Line1\nLine2");
+    expect(sanitizeFilename("My:Bad*File?.txt")).toBe("My_Bad_File_.txt");
+    expect(sanitizeFilename("...", "fallback.txt")).toBe("fallback.txt");
+    expect(sanitizeSlug("Hello World 123!")).toBe("hello_world_123");
+    expect(sanitizeUpperSlug("nr 101 / test")).toBe("NR_101_TEST");
+
+    expect(sanitizeHttpUrl("192.168.1.50:8080/WebMail", "http")).toBe("http://192.168.1.50:8080/WebMail");
+    expect(sanitizeHttpUrl("https://github.com/edenhare")).toBe("https://github.com/edenhare");
+    expect(sanitizeHttpUrl("javascript:alert(1)")).toBe("");
+    expect(sanitizeHttpUrl("")).toBe("");
+
+    expect(sanitizeHost("192.168.1.10")).toBe("192.168.1.10");
+    expect(sanitizeHost("bad host name!", "127.0.0.1")).toBe("127.0.0.1");
+
+    expect(sanitizeFolderPath("C:\\Users\\W5CDN\\radiograms")).toBe("C:\\Users\\W5CDN\\radiograms");
+    expect(sanitizeFolderPath("../secret")).toBe("");
+  });
+
+  it("enforces safeChildPath, csvSafeCell, callsigns, and frequency bands", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-path-"));
+    try {
+      expect(safeChildPath(tmp, "test.txt")).toBe(path.join(tmp, "test.txt"));
+      expect(() => safeChildPath(tmp, "../escape.txt")).toThrow();
+      expect(() => safeChildPath(tmp, "sub/file.txt")).toThrow();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+
+    expect(csvSafeCell("=CMD()")).toBe("'=CMD()");
+    expect(csvSafeCell("-12")).toBe("-12");
+    expect(csvSafeCell("-BAD")).toBe("'-BAD");
+    expect(csvSafeCell("Normal")).toBe("Normal");
+
+    expect(normalizeCallsign(" w5cdn/m ")).toBe("W5CDN/M");
+    expect(() => normalizeCallsign("!!!")).toThrow();
+    expect(baseCallsign("VE3/W5CDN/P")).toBe("W5CDN");
+
+    expect(parseFrequencyMhz("146.940 MHz")).toBe(146.94);
+    expect(parseFrequencyMhz("146940")).toBeCloseTo(146.94, 2);
+    expect(inferBandFromFreq("146.940")).toBe("2m");
+    expect(inferBandFromFreq(162.55)).toBe("WX");
+    expect(inferBandFromFreq(121.5)).toBe("Airband");
+    expect(inferBandFromFreq(462.675)).toBe("GMRS");
+    expect(inferBandFromFreq(3.97)).toBe("80m");
+    expect(inferBandFromFreq(444.5)).toBe("70cm");
+    expect(inferBandFromFreq("invalid")).toBe("");
+  });
+});
+
+describe("suitePaths & appearance", () => {
+  it("resolves unified W5CDN suite directories and legacy fallbacks", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-suite-"));
+    try {
+      expect(getDefaultOsAppDataDir("win32", { APPDATA: "C:\\Roam" })).toBe("C:\\Roam");
+      expect(getDefaultOsAppDataDir("linux", { XDG_CONFIG_HOME: "/home/op/.cfg" })).toBe("/home/op/.cfg");
+
+      const ntsPaths = resolveSuitePaths(tmp, {}, { appId: "NTS" });
+      expect(ntsPaths.suiteRoot).toBe(path.join(tmp, "W5CDN"));
+      expect(ntsPaths.appDataDir).toBe(path.join(tmp, "W5CDN", "NTS"));
+      expect(ntsPaths.sharedRadiogramsDir).toBe(path.join(tmp, "W5CDN", "shared", "radiograms"));
+
+      // Legacy flat fallback when legacy DB exists
+      const legacyDir = path.join(tmp, "w5cdn-nts-traffic");
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.writeFileSync(path.join(legacyDir, "nts_traffic.db"), "dummy");
+      const legacyResolved = resolveSuitePaths(tmp, {}, { appId: "NTS" });
+      expect(legacyResolved.appDataDir).toBe(legacyDir);
+
+      // Config loader
+      const cfgPath = path.join(tmp, "config.txt");
+      fs.writeFileSync(cfgPath, '# comment\nOPERATOR_CALL="K5TEST"\nQRZ_USER=\'W5CDN\'\n');
+      const envObj: Record<string, string | undefined> = {};
+      const parsed = loadConfigFile(cfgPath, envObj);
+      expect(parsed.OPERATOR_CALL).toBe("K5TEST");
+      expect(envObj.QRZ_USER).toBe("W5CDN");
+      expect(parseConfigText("A=1\nB='2'")).toEqual({ A: "1", B: "2" });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("validates themes, fonts, font sizes, and panel layouts", () => {
+    expect(SUITE_THEMES.length).toBe(9);
+    expect(UI_FONT_STACKS.system).toContain("Segoe UI");
+    expect(MONO_FONT_STACKS.cascadia).toContain("Cascadia Mono");
+    expect(resolveCockpitTheme("amber-crt")).toBe("amber-crt");
+    expect(resolveCockpitTheme("unknown")).toBe("shack-dark");
+    expect(resolveUiFont("humanist")).toBe("humanist");
+    expect(resolveUiFont("bad")).toBe("system");
+    expect(resolveMonoFont("courier")).toBe("courier");
+    expect(resolveMonoFont("bad")).toBe("cascadia");
+    expect(clampUiFontSize(99)).toBe(22);
+    expect(clampUiFontSize(5)).toBe(11);
+    expect(clampCallsignFontSize(30)).toBe(26);
+    expect(clampCallsignFontSize(8)).toBe(12);
+
+    const layout = sanitizeSuitePanelLayout(
+      JSON.stringify({ queues: { visible: false, position: "right" }, vfo: { visible: false } }),
+      {
+        queues: { visible: true, position: "left" },
+        vfo: { visible: true },
+      }
+    );
+    expect(layout.queues).toEqual({ visible: false, position: "right" });
+    expect(layout.vfo).toEqual({ visible: false });
+  });
+});
+
+describe("arrl radiogram formatting, parsing, printing & file sync", () => {
+  it("computes ARRL checks, HX flags, formats and parses radiograms, and syncs files", () => {
+    expect(ARL_TEXTS.length).toBeGreaterThan(40);
+    expect(currentUtcCompact(new Date("2026-11-28T16:05:00Z"))).toBe("1605Z");
+    expect(currentUtcDateShort(new Date("2026-11-28T16:05:00Z"))).toBe("NOV 28");
+    expect(normalizeArrlHx("c g b24")).toBe("HXC HXG HXB24");
+    expect(computeArrlCheck("ARL FIFTY ONE GREETINGS")).toEqual({
+      count: 4,
+      isArl: true,
+      label: "ARL 4",
+    });
+    expect(parseHxFlags("HXC HXB24")).toEqual({
+      svcRequired: true,
+      hxbHours: 24,
+      hasHxc: true,
+      hasHxd: false,
+    });
+    expect(computeHxbExpiryIso("HXB24", "2026-11-28T00:00:00Z")).toBe("2026-11-29T00:00:00Z");
+    expect(wrapArrlWords("ONE TWO THREE FOUR FIVE SIX", 5)).toEqual([
+      "ONE TWO THREE FOUR FIVE",
+      "SIX",
+    ]);
+
+    const rg = {
+      id: 7,
+      msg_number: "105",
+      precedence: "P" as const,
+      hx: "HXC",
+      station_of_origin: "W5CDN",
+      check_text: "ARL 5",
+      place_of_origin: "TYLER, TX",
+      time_filed: "1620Z",
+      date_filed: "NOV 28",
+      to_name: "EOC SMITH COUNTY",
+      to_callsign: "K5EOC",
+      to_address: "100 E ELM ST",
+      to_city_state_zip: "TYLER, TX 75702",
+      to_phone: "903-555-0100",
+      to_email: "eoc@example.org",
+      message_text: "ARL FIFTY ONE TEST MESSAGE",
+      signature: "W5CDN",
+      status: "LISTED" as const,
+      received_from: "K5ABC",
+      received_at: "1622Z",
+      received_mode: "FM",
+      sent_to: "",
+      sent_at: "",
+      file_path: "",
+      created_at: "2026-11-28T16:20:00Z",
+      updated_at: "2026-11-28T16:20:00Z",
+    };
+
+    const text = formatArrlRadiogramText(rg);
+    expect(text).toContain("105 P HXC W5CDN ARL 5 TYLER, TX 1620Z NOV 28");
+    expect(text).toContain("ARL FIFTY ONE TEST MESSAGE");
+
+    const parsed = parseArrlRadiogramFileText(text);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.msg_number).toBe("105");
+    expect(parsed?.precedence).toBe("P");
+    expect(parsed?.hx).toBe("HXC");
+    expect(parsed?.station_of_origin).toBe("W5CDN");
+    expect(parsed?.place_of_origin).toBe("TYLER, TX");
+    expect(parsed?.time_filed).toBe("1620Z");
+    expect(parsed?.date_filed).toBe("NOV 28");
+    expect(parsed?.message_text).toBe("ARL FIFTY ONE TEST MESSAGE");
+    expect(parsed?.received_from).toBe("K5ABC");
+
+    const bookText = formatArrlBookText("DRILL BOOK", [rg]);
+    expect(bookText).toContain("BOOK OF 1 P HXC W5CDN");
+
+    const svcDelivered = buildServiceMessageDraft(rg, "delivered", "W5CDN", "TYLER, TX");
+    expect(svcDelivered.message_text).toContain("ARL FORTY SEVEN 105");
+    const svcRelayed = buildServiceMessageDraft(rg, "relayed", "W5CDN", "TYLER, TX");
+    expect(svcRelayed.message_text).toContain("RELAYED TO");
+    const svcHxb = buildServiceMessageDraft(rg, "cancelled_hxb", "W5CDN", "TYLER, TX");
+    expect(svcHxb.message_text).toContain("CANCELLED PER HXB");
+    const svcUndeliv = buildServiceMessageDraft(rg, "undeliverable", "W5CDN", "TYLER, TX");
+    expect(svcUndeliv.message_text).toContain("ARL SIXTY SEVEN");
+
+    const html = buildPrintableHtml([rg], "2up");
+    expect(html).toContain("ARRL RADIOGRAM");
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-rgsync-"));
+    try {
+      expect(buildRadiogramFilename(rg)).toBe("2026-11-28_NR105_P_W5CDN_id7.txt");
+      const synced = syncRadiogramToFolder(rg, tmp);
+      expect(fs.existsSync(synced)).toBe(true);
+      deleteRadiogramFile(synced, tmp);
+      expect(fs.existsSync(synced)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
