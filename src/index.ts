@@ -1,4 +1,4 @@
-export const SUITE_CORE_VERSION = "0.1.0";
+export const SUITE_CORE_VERSION = "0.2.0";
 
 export * from "./sanitize";
 export * from "./suitePaths";
@@ -8,3 +8,5 @@ export * from "./arrl";
 export * from "./digital";
 export * from "./backup";
 export * from "./updater";
+export * from "./nws";
+export * from "./geo";

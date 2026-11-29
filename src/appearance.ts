@@ -135,14 +135,34 @@ export const SUITE_THEMES: ThemeMeta[] = [
   },
 ];
 
+export const LEGACY_THEME_TO_COCKPIT: Record<string, ThemeId> = {
+  DARK: "shack-dark",
+  LIGHT: "daylight",
+  HIGH_CONTRAST: "high-contrast",
+};
+
+export const LEGACY_UI_FONT_MAP: Record<string, UiFontId> = {
+  sans: "system",
+  system: "system",
+  mono: "mono",
+  serif: "serif",
+};
+
 export function resolveCockpitTheme(raw: unknown, fallback: ThemeId = "shack-dark"): ThemeId {
-  const val = String(raw || "").trim().toLowerCase() as ThemeId;
+  const str = String(raw || "").trim();
+  const upper = str.toUpperCase();
+  if (upper in LEGACY_THEME_TO_COCKPIT) {
+    return LEGACY_THEME_TO_COCKPIT[upper];
+  }
+  const val = str.toLowerCase() as ThemeId;
   return VALID_THEMES.has(val) ? val : fallback;
 }
 
 export function resolveUiFont(raw: unknown, fallback: UiFontId = "system"): UiFontId {
   const val = String(raw || "").trim().toLowerCase() as UiFontId;
-  return VALID_UI_FONTS.has(val) ? val : fallback;
+  if (VALID_UI_FONTS.has(val)) return val;
+  if (val in LEGACY_UI_FONT_MAP) return LEGACY_UI_FONT_MAP[val];
+  return fallback;
 }
 
 export function resolveMonoFont(raw: unknown, fallback: MonoFontId = "cascadia"): MonoFontId {

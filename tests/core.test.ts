@@ -8,6 +8,7 @@ import {
   SUITE_CORE_VERSION,
   SUITE_THEMES,
   UI_FONT_STACKS,
+  NwsWeatherService,
   baseCallsign,
   buildPrintableHtml,
   buildRadiogramFilename,
@@ -25,6 +26,7 @@ import {
   formatArrlBookText,
   formatArrlRadiogramText,
   getDefaultOsAppDataDir,
+  haversineMiles,
   inferBandFromFreq,
   loadConfigFile,
   normalizeArrlHx,
@@ -33,6 +35,8 @@ import {
   parseConfigText,
   parseFrequencyMhz,
   parseHxFlags,
+  pointToRouteMetrics,
+  pointToSegmentDistanceMiles,
   resolveCockpitTheme,
   resolveMonoFont,
   resolveSuitePaths,
@@ -53,7 +57,7 @@ import {
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.1.0");
+    expect(SUITE_CORE_VERSION).toBe("0.2.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
@@ -143,8 +147,12 @@ describe("suitePaths & appearance", () => {
     expect(UI_FONT_STACKS.system).toContain("Segoe UI");
     expect(MONO_FONT_STACKS.cascadia).toContain("Cascadia Mono");
     expect(resolveCockpitTheme("amber-crt")).toBe("amber-crt");
+    expect(resolveCockpitTheme("DARK")).toBe("shack-dark");
+    expect(resolveCockpitTheme("LIGHT")).toBe("daylight");
+    expect(resolveCockpitTheme("HIGH_CONTRAST")).toBe("high-contrast");
     expect(resolveCockpitTheme("unknown")).toBe("shack-dark");
     expect(resolveUiFont("humanist")).toBe("humanist");
+    expect(resolveUiFont("sans")).toBe("system");
     expect(resolveUiFont("bad")).toBe("system");
     expect(resolveMonoFont("courier")).toBe("courier");
     expect(resolveMonoFont("bad")).toBe("cascadia");
@@ -258,5 +266,89 @@ describe("arrl radiogram formatting, parsing, printing & file sync", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("computes geodesic haversine and route cross-track metrics and fetches NWS alerts", async () => {
+    const dist = haversineMiles(32.3513, -95.3011, 32.5252, -93.7502);
+    expect(dist).toBeGreaterThan(85);
+    expect(dist).toBeLessThan(100);
+
+    const segDist = pointToSegmentDistanceMiles(32.4, -94.5, 32.3513, -95.3011, 32.5252, -93.7502);
+    expect(segDist).toBeLessThan(15);
+
+    const metrics = pointToRouteMetrics(32.4, -94.5, [
+      [32.3513, -95.3011],
+      [32.5252, -93.7502],
+    ]);
+    expect(metrics.crossTrackMiles).toBeLessThan(15);
+    expect(metrics.alongTrackMiles).toBeGreaterThan(30);
+    expect(pointToRouteMetrics(32.4, -94.5, []).crossTrackMiles).toBe(Infinity);
+    expect(pointToRouteMetrics(32.3513, -95.3011, [[32.3513, -95.3011]]).crossTrackMiles).toBeCloseTo(0, 2);
+
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes("/zones?type=county&area=TX")) {
+        return new Response(
+          JSON.stringify({
+            features: [{ properties: { id: "TXC423", name: "Smith County", cwa: ["SHV"] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/alerts/active")) {
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                id: "alert-1",
+                properties: {
+                  id: "alert-1",
+                  event: "Severe Thunderstorm Warning",
+                  severity: "Severe",
+                  urgency: "Immediate",
+                  certainty: "Observed",
+                  headline: "Severe Thunderstorm Warning for Smith County",
+                  areaDesc: "Smith, TX",
+                  geocode: { UGC: ["TXC423"] },
+                  description: "60 mph wind gusts and quarter size hail.",
+                  instruction: "Move to an interior room.",
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/products/types/HWO/locations/SHV")) {
+        return new Response(JSON.stringify({ "@graph": [{ id: "hwo-1" }] }), { status: 200 });
+      }
+      if (u.includes("/products/hwo-1")) {
+        return new Response(
+          JSON.stringify({
+            issuanceTime: "2026-11-29T12:00:00Z",
+            issuingOffice: "SHV",
+            productName: "Hazardous Weather Outlook",
+            productText: "Scattered thunderstorms expected.",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ "@graph": [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const nws = new NwsWeatherService(mockFetch);
+    const report = await nws.getCountyReport("Smith County", "TX");
+    expect(report.alert_count).toBe(1);
+    expect(String(report.plain_text)).toContain("SEVERE THUNDERSTORM WARNING");
+    expect(String(report.plain_text)).toContain("HAZARDOUS WEATHER OUTLOOK");
+
+    const stateAlerts = await nws.getAlertsForStates(["TX", "LA"]);
+    expect(stateAlerts.online).toBe(true);
+    expect(stateAlerts.count).toBe(1);
+
+    const offlineNws = new NwsWeatherService(mockFetch, { offlineOnly: true });
+    const offlineStateRes = await offlineNws.getAlertsForStates(["TX"]);
+    expect(offlineStateRes.online).toBe(false);
+    expect((await offlineNws.getAlertsForStates([])).count).toBe(0);
   });
 });

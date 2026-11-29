@@ -31,6 +31,8 @@ export interface CallsignLookupResult {
   county: string;
   qth: string;
   grid: string;
+  lat: number | null;
+  lon: number | null;
   country: string;
   license_class: string;
   email: string;
@@ -137,6 +139,8 @@ export class CallsignLookupClient {
         county: "",
         qth: "",
         grid: "",
+        lat: null,
+        lon: null,
         country: "",
         license_class: "",
         email: "",
@@ -172,6 +176,10 @@ export class CallsignLookupClient {
               const county = extractXmlTag(xml, "county");
               const country = extractXmlTag(xml, "country");
               const licClass = extractXmlTag(xml, "class");
+              const latStr = extractXmlTag(xml, "lat");
+              const lonStr = extractXmlTag(xml, "lon");
+              const lat = latStr && Number.isFinite(Number(latStr)) ? Number(latStr) : null;
+              const lon = lonStr && Number.isFinite(Number(lonStr)) ? Number(lonStr) : null;
               const csz = [city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
               const qth = [city, state || country].filter(Boolean).join(", ");
               return {
@@ -187,6 +195,8 @@ export class CallsignLookupClient {
                 county: county.toUpperCase(),
                 qth: qth.toUpperCase(),
                 grid: extractXmlTag(xml, "grid").toUpperCase(),
+                lat,
+                lon,
                 country: country.toUpperCase(),
                 license_class: licClass.toUpperCase(),
                 email: extractXmlTag(xml, "email"),
@@ -211,7 +221,7 @@ export class CallsignLookupClient {
           name?: string;
           current?: { callsign?: string; operClass?: string };
           address?: { line1?: string; line2?: string };
-          location?: { gridsquare?: string };
+          location?: { latitude?: string; longitude?: string; gridsquare?: string };
         };
         if (data.status === "VALID") {
           const line2 = (data.address?.line2 || "").trim();
@@ -219,6 +229,8 @@ export class CallsignLookupClient {
           const zip = zipMatch ? zipMatch[1] : "";
           const qth = line2.replace(/\s+\d{5}(?:-\d{4})?$/, "").trim();
           const [city = "", state = ""] = qth.split(",").map((p) => p.trim());
+          const lat = data.location?.latitude && Number.isFinite(Number(data.location.latitude)) ? Number(data.location.latitude) : null;
+          const lon = data.location?.longitude && Number.isFinite(Number(data.location.longitude)) ? Number(data.location.longitude) : null;
           return {
             found: true,
             source: "callook",
@@ -232,6 +244,8 @@ export class CallsignLookupClient {
             county: "",
             qth: qth.toUpperCase(),
             grid: (data.location?.gridsquare || "").trim().toUpperCase(),
+            lat,
+            lon,
             country: "UNITED STATES",
             license_class: (data.current?.operClass || "").trim().toUpperCase(),
             email: "",
@@ -255,6 +269,8 @@ export class CallsignLookupClient {
       county: "",
       qth: "",
       grid: "",
+      lat: null,
+      lon: null,
       country: "",
       license_class: "",
       email: "",
