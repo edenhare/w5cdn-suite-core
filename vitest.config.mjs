@@ -1,5 +1,5 @@
 /**
- * @file vitest.config.mjs — Vitest test runner and V8 code coverage configuration.
+ * @file vitest.config.mjs — Vitest test runner and V8 code coverage configuration (>= 90% lines threshold).
  * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
  * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
  * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
@@ -29,7 +29,7 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**/*.ts"],
       thresholds: {
-        lines: 88,
+        lines: 90,
       },
     },
   },
