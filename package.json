@@ -1,6 +1,6 @@
 {
   "name": "w5cdn-suite-core",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Shared core library for the W5CDN Amateur Radio Desktop Suite (Net Logger, NTS Traffic Manager, RadioPlanner)",
   "author": "W5CDN / Eden Hare",
   "license": "GPL-3.0-only",
