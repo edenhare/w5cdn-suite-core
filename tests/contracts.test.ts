@@ -72,9 +72,29 @@ describe("cross-suite data contracts & runtime validators", () => {
     expect(envRes.ok).toBe(true);
     expect(envRes.value?.[0]?.frequency).toBe("146.88");
 
-    // Reject malformed JSON
+    // Parse { presets: [...] }, single preset object, and plain key-value map
+    const presetsArrRes = parseNetLoggerRepeaterPresetsJson({
+      presets: [{ net_type: "ARES", frequency: "147.000", mode: "FM" }],
+    });
+    expect(presetsArrRes.ok).toBe(true);
+    const singleObjRes = parseNetLoggerRepeaterPresetsJson({
+      frequency: "146.520",
+      mode: "FM",
+      source_app: "W5CDN Net Logger",
+    });
+    expect(singleObjRes.ok).toBe(true);
+    expect(singleObjRes.value?.[0]?.source_app).toBe("W5CDN Net Logger");
+    const plainMapRes = parseNetLoggerRepeaterPresetsJson({
+      RACES: { frequency: "444.500", mode: "FM" },
+    });
+    expect(plainMapRes.ok).toBe(true);
+
+    // Reject malformed JSON and non-object preset
+    expect( validateSuiteRepeaterPresetContract(null).ok).toBe(false);
+    expect(parseNetLoggerRepeaterPresetsJson(null).ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson("{not-json").ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson([]).ok).toBe(false);
+    expect(parseNetLoggerRepeaterPresetsJson([{ frequency: "invalid" }]).ok).toBe(false);
   });
 
   it("validates shared suite preferences, operator cache, app registry, and ARRL radiogram contracts", () => {
@@ -96,12 +116,22 @@ describe("cross-suite data contracts & runtime validators", () => {
           name: "Eden Hare",
           qth: "Tyler, TX",
           grid: "em22",
+          lat: 32.35,
+          lon: -95.3,
           updated_at: "2026-11-29T00:00:00Z",
         },
+        k5tst: {
+          callsign: "k5tst",
+          source: "callook",
+          name: "Test Op",
+        },
+        bad_entry: null,
       },
     });
     expect(cacheRes.ok).toBe(true);
     expect(cacheRes.value?.W5CDN?.name).toBe("Eden Hare");
+    expect(cacheRes.value?.K5TST?.source).toBe("callook");
+    expect(validateSharedOperatorCacheContract({ W5CDN: { callsign: "W5CDN", source: "cache" } }).ok).toBe(true);
     expect(validateSharedOperatorCacheContract("bad").ok).toBe(false);
 
     const regRes = validateSuiteAppRegistryContract({
@@ -112,11 +142,20 @@ describe("cross-suite data contracts & runtime validators", () => {
           launchPath: "C:/Program Files/W5CDN/W5CDN Net Logger.exe",
           version: "0.3.0",
         },
+        NTS: {
+          appId: "NTS",
+          mode: "source",
+          launchPath: "C:/Users/edenb/Development/w5cdn-nts-traffic",
+        },
       },
     });
     expect(regRes.ok).toBe(true);
     expect(regRes.value?.["Net-Logger"]?.mode).toBe("packaged");
+    expect(regRes.value?.NTS?.mode).toBe("source");
+    expect(validateSuiteAppRegistryContract(null).ok).toBe(false);
     expect(validateSuiteAppRegistryContract({ apps: { UnknownApp: {} } }).ok).toBe(false);
+    expect(validateSuiteAppRegistryContract({ "Net-Logger": "not-an-obj" }).ok).toBe(false);
+    expect(validateSuiteAppRegistryContract({ "Net-Logger": { mode: "source", launchPath: "" } }).ok).toBe(false);
 
     const rgRes = validateArrlRadiogramContract({
       msg_number: "105",
@@ -133,8 +172,14 @@ describe("cross-suite data contracts & runtime validators", () => {
     expect(rgRes.value?.check_text).toBe("ARL 7");
     expect(rgRes.value?.precedence).toBe("P");
 
-    const badRg = validateArrlRadiogramContract({ msg_number: "", precedence: "INVALID", message_text: "" });
+    expect(validateArrlRadiogramContract(null).ok).toBe(false);
+    const badRg = validateArrlRadiogramContract({
+      msg_number: "",
+      precedence: "INVALID",
+      status: "BAD_STATUS",
+      message_text: "",
+    });
     expect(badRg.ok).toBe(false);
-    expect(badRg.errors.length).toBeGreaterThanOrEqual(2);
+    expect(badRg.errors.length).toBeGreaterThanOrEqual(3);
   });
 });
