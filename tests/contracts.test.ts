@@ -19,13 +19,21 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  SUITE_DESKTOP_CSP,
+  appendSuiteDiagnosticLog,
+  isTrustedDesktopIpcSender,
   parseNetLoggerRepeaterPresetsJson,
+  readSuiteDiagnosticLogTail,
+  redactDiagnosticSecrets,
   validateArrlRadiogramContract,
   validateSharedOperatorCacheContract,
   validateSharedSuitePreferencesContract,
   validateSuiteAppRegistryContract,
   validateSuiteRepeaterPresetContract,
 } from "../src";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 describe("cross-suite data contracts & runtime validators", () => {
   it("validates SuiteRepeaterPreset and parses Net Logger / RadioPlanner preset JSON payloads", () => {
@@ -90,7 +98,7 @@ describe("cross-suite data contracts & runtime validators", () => {
     expect(plainMapRes.ok).toBe(true);
 
     // Reject malformed JSON and non-object preset
-    expect(validateSuiteRepeaterPresetContract(null).ok).toBe(false);
+    expect( validateSuiteRepeaterPresetContract(null).ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson(null).ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson("{not-json").ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson([]).ok).toBe(false);
@@ -181,5 +189,43 @@ describe("cross-suite data contracts & runtime validators", () => {
     });
     expect(badRg.ok).toBe(false);
     expect(badRg.errors.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("writes rotating secret-redacted diagnostic logs, validates desktop CSP, and checks IPC sender origins", () => {
+    expect(SUITE_DESKTOP_CSP).toContain("default-src 'self' app: file:");
+    expect(redactDiagnosticSecrets("qrz_pass=MySecret123 bpq_pass:TopSecret")).toBe(
+      "qrz_pass=[REDACTED] bpq_pass:[REDACTED]"
+    );
+    expect(isTrustedDesktopIpcSender("app://local/index.html")).toBe(true);
+    expect(isTrustedDesktopIpcSender("file:///C:/app/index.html")).toBe(true);
+    expect(isTrustedDesktopIpcSender("https://evil.example.com")).toBe(false);
+    expect(isTrustedDesktopIpcSender(null)).toBe(false);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-diag-"));
+    try {
+      const logPath = appendSuiteDiagnosticLog({
+        baseDir: tmp,
+        level: "WARN",
+        event: "STARTUP_SELF_HEAL",
+        detail: { qrz_pass: "SuperSecret", note: "quarantined corrupt db" },
+        maxBytes: 40,
+      });
+      expect(logPath && fs.existsSync(logPath)).toBe(true);
+      appendSuiteDiagnosticLog({
+        baseDir: tmp,
+        level: "ERROR",
+        event: "UNHANDLED_REJECTION",
+        detail: new Error("token=abc123xyz failed"),
+        maxBytes: 40,
+      });
+      const tail = readSuiteDiagnosticLogTail(tmp, 10);
+      expect(tail.length).toBeGreaterThanOrEqual(1);
+      expect(tail.join("\n")).toContain("[REDACTED]");
+      expect(tail.join("\n")).not.toContain("SuperSecret");
+      expect(tail.join("\n")).not.toContain("abc123xyz");
+      expect(fs.existsSync(path.join(tmp, "logs", "app.log.1"))).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
