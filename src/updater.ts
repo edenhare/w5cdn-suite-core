@@ -1,4 +1,23 @@
 /**
+ * @file src/updater.ts — Offline-safe GitHub Releases update checker, SHA-256 checksum verifier, and standalone/Git self-updater.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared Dual-Mode Application Self-Update Engine for the W5CDN Amateur Radio Suite.
  *
  * Supports:
@@ -28,6 +47,9 @@ export const ALLOWED_DOWNLOAD_HOSTS = new Set([
 
 export const MAX_UPDATE_ARCHIVE_BYTES = 250 * 1024 * 1024;
 
+/**
+ * Data contract and TypeScript shape for install mode.
+ */
 export type InstallMode = "standalone" | "git" | "source";
 
 export const UPDATE_ERROR_MESSAGES: Record<string, string> = {
@@ -46,6 +68,9 @@ export const UPDATE_ERROR_MESSAGES: Record<string, string> = {
   checksum_mismatch: "Update package failed SHA-256 integrity verification and was discarded.",
 };
 
+/**
+ * Encapsulates update error state, persistence, and domain operations.
+ */
 export class UpdateError extends Error {
   readonly code: string;
 
@@ -56,6 +81,10 @@ export class UpdateError extends Error {
   }
 }
 
+/**
+ * Handles safe update error message.
+ * @param err — err input parameter.
+ */
 export function safeUpdateErrorMessage(err: unknown): string {
   if (err instanceof UpdateError) {
     return UPDATE_ERROR_MESSAGES[err.code] ?? "Application update failed.";
@@ -97,12 +126,21 @@ export function detectInstallMode(
   return "source";
 }
 
+/**
+ * Parses semver.
+ * @param raw — raw input parameter.
+ */
 export function parseSemver(raw: string): [number, number, number] {
   const m = SEMVER_RE.exec(String(raw || "").trim());
   if (!m) return [0, 0, 0];
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
+/**
+ * Handles is newer version.
+ * @param latest — latest input parameter.
+ * @param current — current input parameter.
+ */
 export function isNewerVersion(latest: string, current: string): boolean {
   const [lMaj, lMin, lPat] = parseSemver(latest);
   const [cMaj, cMin, cPat] = parseSemver(current);
@@ -112,6 +150,10 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return lPat > cPat;
 }
 
+/**
+ * Validates download URL.
+ * @param rawUrl — raw URL input parameter.
+ */
 export function validateDownloadUrl(rawUrl: string): string {
   const cleaned = String(rawUrl || "").trim();
   let parsed: URL;
@@ -127,6 +169,9 @@ export function validateDownloadUrl(rawUrl: string): string {
   return cleaned;
 }
 
+/**
+ * Data contract and TypeScript shape for release asset item.
+ */
 export interface ReleaseAssetItem {
   name?: string;
   browser_download_url?: string;
@@ -177,6 +222,10 @@ export function selectReleaseAsset(
   };
 }
 
+/**
+ * Parses SHA256 sums.
+ * @param text — text input parameter.
+ */
 export function parseSha256Sums(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rawLine of String(text || "").split(/\r?\n/)) {
@@ -194,6 +243,11 @@ export function parseSha256Sums(text: string): Record<string, string> {
   return out;
 }
 
+/**
+ * Verifys SHA256.
+ * @param filePath — file path input parameter.
+ * @param expectedHex — expected hex input parameter.
+ */
 export function verifySha256(filePath: string, expectedHex: string): boolean {
   const expected = String(expectedHex || "").trim().toLowerCase();
   if (!SHA256_HEX_RE.test(expected) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
@@ -205,6 +259,9 @@ export function verifySha256(filePath: string, expectedHex: string): boolean {
   return hasher.digest("hex").toLowerCase() === expected;
 }
 
+/**
+ * Data contract and TypeScript shape for update check result.
+ */
 export interface UpdateCheckResult {
   online: boolean;
   repo: string;
@@ -537,6 +594,11 @@ export async function applyStandaloneUpdate(opts: {
   };
 }
 
+/**
+ * Handles run git cmd.
+ * @param args — args input parameter.
+ * @param cwd — cwd input parameter.
+ */
 function runGitCmd(args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
   const res = spawnSync("git", args, {
     cwd,

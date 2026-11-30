@@ -1,4 +1,23 @@
 /**
+ * @file src/arrl.ts — Official ARRL NTS Radiogram & Book Message parser, formatter, ARL check calculator, and printable HTML generator.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared ARRL National Traffic System (NTS) Radiogram Engine, Plain-Text Parser,
  * Printable 1-Up/2-Up HTML Generator, and Shared Folder File Synchronizer.
  */
@@ -7,6 +26,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { sanitizeUpperSlug, utcNowIso } from "./sanitize";
 
+/**
+ * Data contract and TypeScript shape for radiogram precedence.
+ */
 export type RadiogramPrecedence =
   | "R"
   | "W"
@@ -15,6 +37,9 @@ export type RadiogramPrecedence =
   | "TEST R"
   | "TEST P";
 
+/**
+ * Data contract and TypeScript shape for radiogram status.
+ */
 export type RadiogramStatus =
   | "LISTED"
   | "ASSIGNED"
@@ -23,14 +48,23 @@ export type RadiogramStatus =
   | "BOOKED"
   | "CANCELLED";
 
+/**
+ * Data contract and TypeScript shape for radiogram direction.
+ */
 export type RadiogramDirection = "ORIGINATED" | "INBOUND" | "RELAY";
 
+/**
+ * Data contract and TypeScript shape for SVC template kind.
+ */
 export type SvcTemplateKind =
   | "delivered"
   | "relayed"
   | "undeliverable"
   | "cancelled_hxb";
 
+/**
+ * Data contract and TypeScript shape for core radiogram.
+ */
 export interface CoreRadiogram {
   id: number;
   book_id?: number | null;
@@ -70,6 +104,9 @@ export interface CoreRadiogram {
   updated_at: string;
 }
 
+/**
+ * Data contract and TypeScript shape for core radiogram input.
+ */
 export interface CoreRadiogramInput {
   id?: number;
   book_id?: number | null;
@@ -103,6 +140,9 @@ export interface CoreRadiogramInput {
   svc_sent_at?: string;
 }
 
+/**
+ * Data contract and TypeScript shape for ARL text item.
+ */
 export interface ArlTextItem {
   code: string;
   meaning: string;
@@ -170,18 +210,30 @@ const MONTHS_SHORT = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "S
 
 export { utcNowIso };
 
+/**
+ * Handles current UTC compact.
+ * @param date — date input parameter.
+ */
 export function currentUtcCompact(date: Date = new Date()): string {
   const hh = String(date.getUTCHours()).padStart(2, "0");
   const mm = String(date.getUTCMinutes()).padStart(2, "0");
   return `${hh}${mm}Z`;
 }
 
+/**
+ * Handles current UTC date short.
+ * @param date — date input parameter.
+ */
 export function currentUtcDateShort(date: Date = new Date()): string {
   const mon = MONTHS_SHORT[date.getUTCMonth()];
   const day = String(date.getUTCDate()).padStart(2, "0");
   return `${mon} ${day}`;
 }
 
+/**
+ * Handles normalize ARRL HX.
+ * @param raw — raw input parameter.
+ */
 export function normalizeArrlHx(raw: string): string {
   const cleaned = (raw || "").trim().toUpperCase();
   if (!cleaned) return "";
@@ -191,6 +243,10 @@ export function normalizeArrlHx(raw: string): string {
     .join(" ");
 }
 
+/**
+ * Computes ARRL check.
+ * @param text — text input parameter.
+ */
 export function computeArrlCheck(text: string): { count: number; isArl: boolean; label: string } {
   const tokens = (text || "").trim().split(/\s+/).filter(Boolean);
   const count = tokens.length;
@@ -205,6 +261,9 @@ export function computeArrlCheck(text: string): { count: number; isArl: boolean;
   return { count, isArl, label };
 }
 
+/**
+ * Data contract and TypeScript shape for HX flags.
+ */
 export interface HxFlags {
   svcRequired: boolean;
   hxbHours: number | null;
@@ -212,6 +271,10 @@ export interface HxFlags {
   hasHxd: boolean;
 }
 
+/**
+ * Parses HX flags.
+ * @param hxRaw — HX raw input parameter.
+ */
 export function parseHxFlags(hxRaw: string): HxFlags {
   const tokens = normalizeArrlHx(hxRaw).split(/\s+/).filter(Boolean);
   let hasHxc = false;
@@ -234,6 +297,11 @@ export function parseHxFlags(hxRaw: string): HxFlags {
   };
 }
 
+/**
+ * Computes HXB expiry ISO.
+ * @param hxRaw — HX raw input parameter.
+ * @param baseIso — base ISO input parameter.
+ */
 export function computeHxbExpiryIso(hxRaw: string, baseIso: string): string {
   const { hxbHours } = parseHxFlags(hxRaw);
   if (!hxbHours) return "";
@@ -242,6 +310,11 @@ export function computeHxbExpiryIso(hxRaw: string, baseIso: string): string {
   return new Date(baseMs + hxbHours * 3600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/**
+ * Handles wrap ARRL words.
+ * @param text — text input parameter.
+ * @param wordsPerLine — words per line input parameter.
+ */
 export function wrapArrlWords(text: string, wordsPerLine = 5): string[] {
   const words = (text || "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -252,6 +325,10 @@ export function wrapArrlWords(text: string, wordsPerLine = 5): string[] {
   return lines;
 }
 
+/**
+ * Formats ARRL radiogram text.
+ * @param rg — rg input parameter.
+ */
 export function formatArrlRadiogramText(rg: CoreRadiogram): string {
   const preambleParts = [
     rg.msg_number || "1",
@@ -301,6 +378,11 @@ export function formatArrlRadiogramText(rg: CoreRadiogram): string {
   return lines.join("\n") + "\n";
 }
 
+/**
+ * Formats ARRL book text.
+ * @param title — title input parameter.
+ * @param members — members input parameter.
+ */
 export function formatArrlBookText(title: string, members: CoreRadiogram[]): string {
   if (!members.length) return "";
   const first = members[0];
@@ -519,6 +601,10 @@ export function parseArrlRadiogramFileText(rawText: string, filePath = ""): Core
   };
 }
 
+/**
+ * Escapes special HTML characters (`&`, `<`, `>`, `"`) for safe DOM interpolation.
+ * @param raw — raw input parameter.
+ */
 function escHtml(raw: string): string {
   return (raw || "")
     .replace(/&/g, "&amp;")
@@ -528,6 +614,10 @@ function escHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * Renders single radiogram card HTML.
+ * @param rg — rg input parameter.
+ */
 function renderSingleRadiogramCardHtml(rg: CoreRadiogram): string {
   const words = (rg.message_text || "").trim().split(/\s+/).filter(Boolean);
   const gridCells: string[] = [];
@@ -579,6 +669,11 @@ function renderSingleRadiogramCardHtml(rg: CoreRadiogram): string {
   </section>`;
 }
 
+/**
+ * Builds printable HTML.
+ * @param radiograms — radiograms input parameter.
+ * @param layout — layout input parameter.
+ */
 export function buildPrintableHtml(radiograms: CoreRadiogram[], layout: "1up" | "2up" = "1up"): string {
   const cards = radiograms.map(renderSingleRadiogramCardHtml).join("\n");
   return `<!DOCTYPE html>
@@ -613,6 +708,10 @@ export function buildPrintableHtml(radiograms: CoreRadiogram[], layout: "1up" | 
 </html>`;
 }
 
+/**
+ * Builds radiogram filename.
+ * @param rg — rg input parameter.
+ */
 export function buildRadiogramFilename(rg: CoreRadiogram): string {
   const datePart = (rg.created_at || "").slice(0, 10).replace(/[^0-9-]/g, "") || "undated";
   const nr = sanitizeUpperSlug(rg.msg_number, String(rg.id));
@@ -621,6 +720,11 @@ export function buildRadiogramFilename(rg: CoreRadiogram): string {
   return `${datePart}_NR${nr}_${prec}_${origin}_id${rg.id}.txt`;
 }
 
+/**
+ * Syncs radiogram to folder.
+ * @param rg — rg input parameter.
+ * @param folderPath — folder path input parameter.
+ */
 export function syncRadiogramToFolder(rg: CoreRadiogram, folderPath: string): string {
   const resolvedDir = path.resolve(folderPath);
   fs.mkdirSync(resolvedDir, { recursive: true });
@@ -646,6 +750,11 @@ export function syncRadiogramToFolder(rg: CoreRadiogram, folderPath: string): st
   return targetPath;
 }
 
+/**
+ * Deletes radiogram file.
+ * @param filePath — file path input parameter.
+ * @param folderPath — folder path input parameter.
+ */
 export function deleteRadiogramFile(filePath: string, folderPath: string): void {
   if (!filePath || !folderPath) return;
   const resolvedDir = path.resolve(folderPath);

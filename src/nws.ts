@@ -1,4 +1,23 @@
 /**
+ * @file src/nws.ts — National Weather Service (NWS) CAP alerts, Hazardous Weather Outlook (HWO), and Local Storm Report (LSR) client.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared National Weather Service (NWS) Skywarn & Multi-State Active Weather Alerts Engine.
  *
  * Used across W5CDN Net Logger (Skywarn county alerts, HWO, LSR) and W5CDN RadioPlanner (state route/proximity alerts).
@@ -17,12 +36,18 @@ const SEVERITY_RANK: Record<string, number> = {
   Unknown: 4,
 };
 
+/**
+ * Data contract and TypeScript shape for NWS zone info.
+ */
 export interface NwsZoneInfo {
   zone_id: string;
   zone_name: string;
   cwa: string;
 }
 
+/**
+ * Data contract and TypeScript shape for NWS alert item.
+ */
 export interface NwsAlertItem {
   id: string;
   event: string;
@@ -43,6 +68,9 @@ export interface NwsAlertItem {
   instruction: string;
 }
 
+/**
+ * Data contract and TypeScript shape for NWS states alerts response.
+ */
 export interface NwsStatesAlertsResponse {
   online: boolean;
   states: string[];
@@ -53,6 +81,9 @@ export interface NwsStatesAlertsResponse {
   error?: string;
 }
 
+/**
+ * Encapsulates NWS weather service state, persistence, and domain operations.
+ */
 export class NwsWeatherService {
   private zoneCache = new Map<string, NwsZoneInfo>();
   private readonly fetchImpl: typeof fetch;
@@ -68,6 +99,9 @@ export class NwsWeatherService {
     this.offlineOnly = Boolean(opts?.offlineOnly);
   }
 
+  /**
+   * Handles headers.
+   */
   private headers(): Record<string, string> {
     return {
       "User-Agent": this.userAgent,
@@ -75,6 +109,10 @@ export class NwsWeatherService {
     };
   }
 
+  /**
+   * Handles normalize county.
+   * @param raw — raw input parameter.
+   */
   normalizeCounty(raw: string): string {
     return (raw || "")
       .replace(/\b(county|parish|borough|municipality)\b/gi, "")
@@ -82,6 +120,10 @@ export class NwsWeatherService {
       .trim();
   }
 
+  /**
+   * Parses counties.
+   * @param raw — raw input parameter.
+   */
   parseCounties(raw: string): string[] {
     const out: string[] = [];
     for (const part of (raw || "").split(/[,;/]+/)) {
@@ -93,6 +135,11 @@ export class NwsWeatherService {
     return out;
   }
 
+  /**
+   * Resolves county zone asynchronously.
+   * @param county — county input parameter.
+   * @param state — state input parameter.
+   */
   async resolveCountyZone(county: string, state: string): Promise<NwsZoneInfo | null> {
     if (this.offlineOnly) return null;
     const cleanCounty = this.normalizeCounty(county);
@@ -196,6 +243,10 @@ export class NwsWeatherService {
     }
   }
 
+  /**
+   * Gets alerts for states asynchronously.
+   * @param states — states input parameter.
+   */
   async getAlertsForStates(states: string[]): Promise<NwsStatesAlertsResponse> {
     const cleanStates = Array.from(
       new Set(
@@ -305,6 +356,12 @@ export class NwsWeatherService {
     }
   }
 
+  /**
+   * Fetchs products asynchronously.
+   * @param type — type input parameter.
+   * @param cwa — cwa input parameter.
+   * @param limit — limit input parameter.
+   */
   private async fetchProducts(type: "HWO" | "LSR", cwa: string, limit: number): Promise<Array<Record<string, string>>> {
     if (!cwa || this.offlineOnly) return [];
     try {
@@ -343,6 +400,11 @@ export class NwsWeatherService {
     }
   }
 
+  /**
+   * Gets county report asynchronously.
+   * @param county — county input parameter.
+   * @param state — state input parameter.
+   */
   async getCountyReport(county: string, state: string): Promise<Record<string, unknown>> {
     const cleanState = state.trim().toUpperCase();
     const reqCounties = this.parseCounties(county);

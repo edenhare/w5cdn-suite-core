@@ -1,4 +1,23 @@
 /**
+ * @file src/backup.ts — Portable ZIP backup creation, SQLite database & radiogram snapshot archiving, and atomic pre-restore backups.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared SQLite + Radiograms ZIP Backup & Restore Engine for W5CDN Desktop Apps.
  *
  * Includes zip-slip path traversal rejection, zip-bomb uncompressed byte & file-count guards,
@@ -15,6 +34,9 @@ export const MAX_BACKUP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
 export const MAX_BACKUP_FILES = 5000;
 export const SQLITE_HEADER = "SQLite format 3\0";
 
+/**
+ * Data contract and TypeScript shape for build sqlite backup ZIP options.
+ */
 export interface BuildSqliteBackupZipOptions {
   appName: string;
   appVersion?: string;
@@ -23,6 +45,9 @@ export interface BuildSqliteBackupZipOptions {
   radiogramsDir?: string;
 }
 
+/**
+ * Data contract and TypeScript shape for restore sqlite backup ZIP options.
+ */
 export interface RestoreSqliteBackupZipOptions {
   expectedDbFileName: string;
   zipBytes: Buffer | Uint8Array;
@@ -30,12 +55,19 @@ export interface RestoreSqliteBackupZipOptions {
   onReplaceDbBytes: (dbBytes: Uint8Array) => Promise<void> | void;
 }
 
+/**
+ * Data contract and TypeScript shape for restore sqlite backup result.
+ */
 export interface RestoreSqliteBackupResult {
   ok: boolean;
   restored_radiograms: number;
   message: string;
 }
 
+/**
+ * Builds sqlite backup ZIP asynchronously.
+ * @param opts — opts input parameter.
+ */
 export async function buildSqliteBackupZip(opts: BuildSqliteBackupZipOptions): Promise<Buffer> {
   const zip = new JSZip();
   zip.file(opts.dbFileName, Buffer.from(opts.dbBytes));

@@ -1,4 +1,23 @@
 /**
+ * @file src/suitePreferences.ts — Canonical shared station profile and cross-app preference schema synced via W5CDN/shared/config.txt.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Unified W5CDN Suite Shared Preferences Schema, Grouping Metadata, Sanitizer,
  * and Two-Way `W5CDN/shared/config.txt` Persistence Engine.
  *
@@ -15,11 +34,26 @@ import type { RadiogramPrecedence } from "./arrl";
 import { cleanSingleLine, cleanUpper, sanitizeFolderPath, writeFileAtomicSync } from "./sanitize";
 import { parseConfigText } from "./suitePaths";
 
+/**
+ * Data contract and TypeScript shape for suite app scope.
+ */
 export type SuiteAppScope = "Net-Logger" | "NTS" | "RadioPlanner";
+/**
+ * Data contract and TypeScript shape for suite preference group ID.
+ */
 export type SuitePreferenceGroupId = "suite_shared" | "nts_traffic" | "net_logger" | "radio_planner";
+/**
+ * Data contract and TypeScript shape for NTS print layout.
+ */
 export type NtsPrintLayout = "1up" | "2up";
+/**
+ * Data contract and TypeScript shape for net roll call sort.
+ */
 export type NetRollCallSort = "checkin_order" | "callsign_alpha" | "status_priority";
 
+/**
+ * Data contract and TypeScript shape for suite preference group meta.
+ */
 export interface SuitePreferenceGroupMeta {
   id: SuitePreferenceGroupId;
   title: string;
@@ -59,6 +93,9 @@ export const SUITE_PREFERENCE_GROUPS: readonly SuitePreferenceGroupMeta[] = [
   },
 ] as const;
 
+/**
+ * Data contract and TypeScript shape for suite shared preferences.
+ */
 export interface SuiteSharedPreferences {
   // Group 1: Shared Suite Profile (All 3 Apps)
   operator_call: string;
@@ -119,6 +156,13 @@ const VALID_PRECEDENCES = new Set<RadiogramPrecedence>(["R", "W", "P", "EMERGENC
 const VALID_PRINT_LAYOUTS = new Set<NtsPrintLayout>(["1up", "2up"]);
 const VALID_ROLL_SORTS = new Set<NetRollCallSort>(["checkin_order", "callsign_alpha", "status_priority"]);
 
+/**
+ * Handles clamp int.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ * @param min — min input parameter.
+ * @param max — max input parameter.
+ */
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
   const n = typeof raw === "number" ? Math.trunc(raw) : Number.parseInt(String(raw).trim(), 10);
@@ -222,6 +266,10 @@ export interface ParsedDmrTalkgroup {
   timeSlot: number;
 }
 
+/**
+ * Parses DMR talkgroups spec.
+ * @param spec — spec input parameter.
+ */
 export function parseDmrTalkgroupsSpec(spec: string): ParsedDmrTalkgroup[] {
   const out: ParsedDmrTalkgroup[] = [];
   for (const rawPart of String(spec || "").split(/[,;\n]+/)) {
