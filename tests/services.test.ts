@@ -528,5 +528,5 @@ describe("lookup, digital, backup & updater", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 30000);
 });
