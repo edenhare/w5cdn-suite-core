@@ -1,4 +1,23 @@
 /**
+ * @file src/appearance.ts — Shared 9-theme visual palette definitions, UI/monospace font stacks, and appearance normalization.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared W5CDN Cockpit Theme & Typography Definitions.
  *
  * Used identically across W5CDN Net Logger, W5CDN NTS Traffic Manager, and W5CDN RadioPlanner.
@@ -15,10 +34,22 @@ export type ThemeId =
   | "sky-breeze"
   | "high-contrast";
 
+/**
+ * Data contract and TypeScript shape for UI font ID.
+ */
 export type UiFontId = "system" | "humanist" | "geometric" | "serif" | "mono";
+/**
+ * Data contract and TypeScript shape for mono font ID.
+ */
 export type MonoFontId = "cascadia" | "consolas" | "courier";
+/**
+ * Data contract and TypeScript shape for dock position.
+ */
 export type DockPosition = "left" | "right" | "top" | "bottom";
 
+/**
+ * Data contract and TypeScript shape for panel layout entry.
+ */
 export interface PanelLayoutEntry {
   visible: boolean;
   position?: DockPosition;
@@ -61,6 +92,9 @@ export const MONO_FONT_STACKS: Record<MonoFontId, string> = {
   courier: '"Courier New", monospace',
 };
 
+/**
+ * Data contract and TypeScript shape for theme meta.
+ */
 export interface ThemeMeta {
   id: ThemeId;
   title: string;
@@ -148,6 +182,11 @@ export const LEGACY_UI_FONT_MAP: Record<string, UiFontId> = {
   serif: "serif",
 };
 
+/**
+ * Resolves cockpit theme.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function resolveCockpitTheme(raw: unknown, fallback: ThemeId = "shack-dark"): ThemeId {
   const str = String(raw || "").trim();
   const upper = str.toUpperCase();
@@ -158,6 +197,11 @@ export function resolveCockpitTheme(raw: unknown, fallback: ThemeId = "shack-dar
   return VALID_THEMES.has(val) ? val : fallback;
 }
 
+/**
+ * Resolves UI font.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function resolveUiFont(raw: unknown, fallback: UiFontId = "system"): UiFontId {
   const val = String(raw || "").trim().toLowerCase() as UiFontId;
   if (VALID_UI_FONTS.has(val)) return val;
@@ -165,17 +209,32 @@ export function resolveUiFont(raw: unknown, fallback: UiFontId = "system"): UiFo
   return fallback;
 }
 
+/**
+ * Resolves mono font.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function resolveMonoFont(raw: unknown, fallback: MonoFontId = "cascadia"): MonoFontId {
   const val = String(raw || "").trim().toLowerCase() as MonoFontId;
   return VALID_MONO_FONTS.has(val) ? val : fallback;
 }
 
+/**
+ * Handles clamp UI font size.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function clampUiFontSize(raw: unknown, fallback = 14): number {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(22, Math.max(11, Math.round(num)));
 }
 
+/**
+ * Handles clamp callsign font size.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function clampCallsignFontSize(raw: unknown, fallback = 15): number {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;

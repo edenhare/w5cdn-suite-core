@@ -1,4 +1,23 @@
 /**
+ * @file src/lookup.ts — QRZ.com XML API and Callook.info callsign lookup client with shared cross-suite offline operator cache.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared Callsign Lookup Engine (QRZ.com XML API + Callook.info FCC fallback)
  * with XXE protection and automatic session-key refresh.
  */
@@ -20,6 +39,9 @@ const XML_ENTITIES: Record<string, string> = {
   "&apos;": "'",
 };
 
+/**
+ * Data contract and TypeScript shape for callsign lookup result.
+ */
 export interface CallsignLookupResult {
   found: boolean;
   source: "qrz" | "callook" | "cache" | "none";
@@ -42,6 +64,10 @@ export interface CallsignLookupResult {
   message?: string;
 }
 
+/**
+ * Handles assert safe xml.
+ * @param xmlText — xml text input parameter.
+ */
 export function assertSafeXml(xmlText: string): void {
   const head = String(xmlText || "").slice(0, 4096).toUpperCase();
   if (head.includes("<!DOCTYPE") || head.includes("<!ENTITY")) {
@@ -49,6 +75,11 @@ export function assertSafeXml(xmlText: string): void {
   }
 }
 
+/**
+ * Handles extract xml tag.
+ * @param xml — xml input parameter.
+ * @param tag — tag input parameter.
+ */
 export function extractXmlTag(xml: string, tag: string): string {
   const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i");
   const m = re.exec(xml);
@@ -58,6 +89,9 @@ export function extractXmlTag(xml: string, tag: string): string {
     .trim();
 }
 
+/**
+ * Encapsulates callsign lookup client state, persistence, and domain operations.
+ */
 export class CallsignLookupClient {
   private qrzKey: string | null = null;
   private qrzKeyUser = "";
@@ -67,6 +101,9 @@ export class CallsignLookupClient {
     this.userAgent = userAgent;
   }
 
+  /**
+   * Resets session.
+   */
   resetSession(): void {
     this.qrzKey = null;
     this.qrzKeyUser = "";
@@ -283,6 +320,9 @@ export class CallsignLookupClient {
 
 export const SHARED_OPERATORS_CACHE_FILENAME = "operators-cache.json";
 
+/**
+ * Data contract and TypeScript shape for shared cached operator entry.
+ */
 interface SharedCachedOperatorEntry {
   result: CallsignLookupResult;
   cached_at: string;

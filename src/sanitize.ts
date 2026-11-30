@@ -1,4 +1,23 @@
 /**
+ * @file src/sanitize.ts — Control-character stripping, single-line sanitization, HTML/CSV escaping, and HTTP/HTTPS URL validation.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared sanitization, callsign normalization, path-traversal protection, CSV cell safety,
  * and frequency-band classification helpers for the W5CDN Amateur Radio Suite.
  */
@@ -15,10 +34,19 @@ const HOST_PORT_RE = /^(?:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|(?:\d{1,3}
 const NUMERIC_NEG_RE = /^-\d+(\.\d+)?$/;
 const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9/\-]{1,18}$/;
 
+/**
+ * Handles UTC now ISO.
+ * @param date — date input parameter.
+ */
 export function utcNowIso(date: Date = new Date()): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/**
+ * Cleans single line.
+ * @param raw — raw input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function cleanSingleLine(raw: unknown, maxLen = 200): string {
   if (raw === null || raw === undefined) return "";
   return String(raw)
@@ -28,15 +56,30 @@ export function cleanSingleLine(raw: unknown, maxLen = 200): string {
     .slice(0, maxLen);
 }
 
+/**
+ * Cleans upper.
+ * @param raw — raw input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function cleanUpper(raw: unknown, maxLen = 200): string {
   return cleanSingleLine(raw, maxLen).toUpperCase();
 }
 
+/**
+ * Sanitizes text.
+ * @param value — value input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function sanitizeText(value: unknown, maxLen = 2000): string {
   if (value === null || value === undefined) return "";
   return String(value).replace(MULTILINE_CTRL_RE, "").trim().slice(0, maxLen);
 }
 
+/**
+ * Sanitizes filename.
+ * @param name — name input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function sanitizeFilename(name: string, fallback = "export"): string {
   const cleaned = String(name || "")
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
@@ -46,6 +89,11 @@ export function sanitizeFilename(name: string, fallback = "export"): string {
   return cleaned || fallback;
 }
 
+/**
+ * Sanitizes slug.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function sanitizeSlug(raw: string, fallback = "item"): string {
   const slug = String(raw || "")
     .trim()
@@ -55,6 +103,12 @@ export function sanitizeSlug(raw: string, fallback = "item"): string {
   return slug || fallback;
 }
 
+/**
+ * Sanitizes upper slug.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function sanitizeUpperSlug(raw: string, fallback = "ITEM", maxLen = 32): string {
   const cleaned = String(raw || "")
     .toUpperCase()
@@ -64,6 +118,12 @@ export function sanitizeUpperSlug(raw: string, fallback = "ITEM", maxLen = 32): 
   return cleaned || fallback;
 }
 
+/**
+ * Sanitizes HTTP URL.
+ * @param raw — raw input parameter.
+ * @param defaultScheme — default scheme input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function sanitizeHttpUrl(raw: unknown, defaultScheme = "https", maxLen = 240): string {
   const cleaned = cleanSingleLine(raw, maxLen);
   if (!cleaned || /\s/.test(cleaned)) return "";
@@ -85,12 +145,22 @@ export function sanitizeHttpUrl(raw: unknown, defaultScheme = "https", maxLen = 
   return `${defaultScheme}://${cleaned}`.slice(0, maxLen);
 }
 
+/**
+ * Sanitizes host.
+ * @param raw — raw input parameter.
+ * @param fallback — fallback input parameter.
+ */
 export function sanitizeHost(raw: unknown, fallback = "127.0.0.1"): string {
   const s = String(raw ?? "").trim();
   if (!s || CTRL_CHARS_TEST_RE.test(s) || !HOSTNAME_RE.test(s)) return fallback;
   return s.slice(0, 120);
 }
 
+/**
+ * Sanitizes folder path.
+ * @param raw — raw input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function sanitizeFolderPath(raw: unknown, maxLen = 400): string {
   const cleaned = cleanSingleLine(raw, maxLen);
   if (!cleaned) return "";
@@ -99,6 +169,11 @@ export function sanitizeFolderPath(raw: unknown, maxLen = 400): string {
   return cleaned;
 }
 
+/**
+ * Handles safe child path.
+ * @param baseDir — base dir input parameter.
+ * @param filename — filename input parameter.
+ */
 export function safeChildPath(baseDir: string, filename: string): string {
   const raw = String(filename || "").trim();
   if (!raw || raw.includes("\0") || raw === "." || raw === ".." || raw.includes("/") || raw.includes("\\") || raw.includes("..")) {
@@ -112,6 +187,11 @@ export function safeChildPath(baseDir: string, filename: string): string {
   return fullPath;
 }
 
+/**
+ * Writes file atomic sync.
+ * @param filePath — file path input parameter.
+ * @param content — content input parameter.
+ */
 export function writeFileAtomicSync(filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
@@ -129,6 +209,10 @@ export function writeFileAtomicSync(filePath: string, content: string): void {
   }
 }
 
+/**
+ * Handles CSV safe cell.
+ * @param val — val input parameter.
+ */
 export function csvSafeCell(val: unknown): string {
   const s = val === null || val === undefined ? "" : String(val);
   if (!s) return "";
@@ -146,6 +230,10 @@ export function csvSafeCell(val: unknown): string {
   return s;
 }
 
+/**
+ * Handles normalize callsign.
+ * @param raw — raw input parameter.
+ */
 export function normalizeCallsign(raw: string): string {
   const cleaned = String(raw || "").replace(/\s+/g, "").toUpperCase();
   if (!cleaned || !CALLSIGN_RE.test(cleaned)) {
@@ -154,6 +242,10 @@ export function normalizeCallsign(raw: string): string {
   return cleaned;
 }
 
+/**
+ * Handles base callsign.
+ * @param callsign — callsign input parameter.
+ */
 export function baseCallsign(callsign: string): string {
   const parts = String(callsign || "").trim().toUpperCase().split("/").filter(Boolean);
   if (parts.length <= 1) return parts[0] || "";
@@ -162,6 +254,10 @@ export function baseCallsign(callsign: string): string {
   return pool.reduce((best, cur) => (cur.length > best.length ? cur : best), pool[0]);
 }
 
+/**
+ * Parses frequency mhz.
+ * @param freqStr — freq str input parameter.
+ */
 export function parseFrequencyMhz(freqStr: string): number | null {
   if (!freqStr) return null;
   const match = /(\d+(?:\.\d+)?)/.exec(freqStr);
@@ -174,6 +270,10 @@ export function parseFrequencyMhz(freqStr: string): number | null {
   return val;
 }
 
+/**
+ * Handles infer band from freq.
+ * @param freqStr — freq str input parameter.
+ */
 export function inferBandFromFreq(freqStr: string | number): string {
   const mhz = typeof freqStr === "number" ? freqStr : parseFrequencyMhz(String(freqStr || ""));
   if (mhz === null || !Number.isFinite(mhz)) return "";

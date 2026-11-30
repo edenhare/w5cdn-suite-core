@@ -1,4 +1,23 @@
 /**
+ * @file src/digital.ts — Outbound digital traffic dispatch via LinBPQ / BPQ32 Telnet BBS, Pat Winlink Web UI, and shared outbox folders.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared Packet BBS (LinBPQ / BPQ32 Telnet), Pat Winlink, and Outbox Delivery Engine.
  */
 
@@ -7,9 +26,18 @@ import net from "node:net";
 import path from "node:path";
 import { type CoreRadiogram, formatArrlRadiogramText } from "./arrl";
 
+/**
+ * Data contract and TypeScript shape for digital method.
+ */
 export type DigitalMethod = "bpq_telnet" | "pat" | "outbox";
+/**
+ * Data contract and TypeScript shape for BPQ NTS type.
+ */
 export type BpqNtsType = "SP" | "ST";
 
+/**
+ * Data contract and TypeScript shape for digital routing settings.
+ */
 export interface DigitalRoutingSettings {
   packet_enabled: boolean;
   winlink_enabled: boolean;
@@ -27,12 +55,18 @@ export interface DigitalRoutingSettings {
   outbox_dir: string;
 }
 
+/**
+ * Data contract and TypeScript shape for digital test result.
+ */
 export interface DigitalTestResult {
   ok: boolean;
   message: string;
   transcript: string;
 }
 
+/**
+ * Data contract and TypeScript shape for digital push request.
+ */
 export interface DigitalPushRequest {
   radiogram_id: number;
   mode: "packet" | "winlink";
@@ -41,6 +75,9 @@ export interface DigitalPushRequest {
   subject?: string;
 }
 
+/**
+ * Data contract and TypeScript shape for digital push result.
+ */
 export interface DigitalPushResult {
   ok: boolean;
   message: string;
@@ -48,6 +85,10 @@ export interface DigitalPushResult {
   file_path?: string;
 }
 
+/**
+ * Builds NTS BBS subject.
+ * @param rg — rg input parameter.
+ */
 export function buildNtsBbsSubject(rg: CoreRadiogram): string {
   const csz = (rg.to_city_state_zip || "").trim().toUpperCase();
   const zipMatch = /\b(\d{5})\b/.exec(csz);
@@ -59,6 +100,9 @@ export function buildNtsBbsSubject(rg: CoreRadiogram): string {
   return `${loc} ${prec} NR ${rg.msg_number}${destCall ? ` ${destCall}` : ""}`.trim().slice(0, 60);
 }
 
+/**
+ * Encapsulates telnet session state, persistence, and domain operations.
+ */
 export class TelnetSession {
   private socket: net.Socket;
   private buffer = "";
@@ -96,6 +140,9 @@ export class TelnetSession {
     });
   }
 
+  /**
+   * Handles flush waiters.
+   */
   private flushWaiters(): void {
     for (let i = this.waiters.length - 1; i >= 0; i -= 1) {
       const w = this.waiters[i];
@@ -107,6 +154,10 @@ export class TelnetSession {
     }
   }
 
+  /**
+   * Handles wait connect.
+   * @param timeoutMs — timeout ms input parameter.
+   */
   waitConnect(timeoutMs = 5000): Promise<void> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Telnet connection timed out")), timeoutMs);
@@ -121,6 +172,11 @@ export class TelnetSession {
     });
   }
 
+  /**
+   * Handles wait for.
+   * @param pattern — pattern input parameter.
+   * @param timeoutMs — timeout ms input parameter.
+   */
   waitFor(pattern: RegExp, timeoutMs = 4500): Promise<string> {
     if (pattern.test(this.buffer) || this.closed) {
       const out = this.buffer;
@@ -147,6 +203,10 @@ export class TelnetSession {
     });
   }
 
+  /**
+   * Sends line.
+   * @param line — line input parameter.
+   */
   sendLine(line: string): void {
     if (!this.closed) {
       this.socket.write(`${line}\r\n`);
@@ -154,10 +214,16 @@ export class TelnetSession {
     }
   }
 
+  /**
+   * Gets transcript.
+   */
   getTranscript(): string {
     return this.transcript.trim();
   }
 
+  /**
+   * Closes.
+   */
   close(): void {
     this.closed = true;
     this.socket.destroy();

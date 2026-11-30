@@ -1,4 +1,23 @@
 /**
+ * @file src/suitePaths.ts — Platform-aware AppData directory resolution, shared W5CDN folder layout, and atomic config.txt writer.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Unified W5CDN Suite Directory Layout & Configuration File Resolver.
  *
  * Shared across W5CDN Net Logger, W5CDN NTS Traffic Manager, and W5CDN RadioPlanner:
@@ -11,8 +30,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+/**
+ * Data contract and TypeScript shape for suite app ID.
+ */
 export type SuiteAppId = "Net-Logger" | "NTS" | "RadioPlanner";
 
+/**
+ * Data contract and TypeScript shape for suite paths.
+ */
 export interface SuitePaths {
   suiteRoot: string;
   sharedDir: string;
@@ -23,6 +48,9 @@ export interface SuitePaths {
   dbPath: string;
 }
 
+/**
+ * Data contract and TypeScript shape for resolve suite paths options.
+ */
 export interface ResolveSuitePathsOptions {
   appId?: SuiteAppId;
   dbFileName?: string;
@@ -32,6 +60,11 @@ export interface ResolveSuitePathsOptions {
   markerFileName?: string;
 }
 
+/**
+ * Gets default os app data dir.
+ * @param platform — platform input parameter.
+ * @param env — env input parameter.
+ */
 export function getDefaultOsAppDataDir(platform = process.platform, env: Record<string, string | undefined> = process.env): string {
   if (platform === "win32") {
     return env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
@@ -121,6 +154,10 @@ export function resolveSuitePaths(
   };
 }
 
+/**
+ * Parses config text.
+ * @param content — content input parameter.
+ */
 export function parseConfigText(content: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rawLine of String(content || "").split(/\r?\n/)) {

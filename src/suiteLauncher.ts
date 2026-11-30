@@ -1,4 +1,23 @@
 /**
+ * @file src/suiteLauncher.ts — Cross-app suite discovery, shared suite-apps.json registry, and detached process launcher.
+ * @project W5CDN Amateur Radio Suite Core Library (w5cdn-suite-core)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Smart W5CDN Suite Application Discovery & Cross-App Launcher.
  *
  * Discovers which sibling W5CDN desktop apps (Net Logger, NTS Traffic Manager,
@@ -15,6 +34,9 @@ import path from "node:path";
 import type { SuiteAppId } from "./suitePaths";
 import { utcNowIso, writeFileAtomicSync } from "./sanitize";
 
+/**
+ * Data contract and TypeScript shape for suite app catalog entry.
+ */
 export interface SuiteAppCatalogEntry {
   id: SuiteAppId;
   name: string;
@@ -70,6 +92,9 @@ export const SUITE_APP_CATALOG: readonly SuiteAppCatalogEntry[] = [
   },
 ] as const;
 
+/**
+ * Data contract and TypeScript shape for installed suite app.
+ */
 export interface InstalledSuiteApp {
   id: SuiteAppId;
   name: string;
@@ -79,12 +104,18 @@ export interface InstalledSuiteApp {
   version?: string;
 }
 
+/**
+ * Data contract and TypeScript shape for suite app discovery result.
+ */
 export interface SuiteAppDiscoveryResult {
   currentAppId: SuiteAppId;
   otherApps: InstalledSuiteApp[];
   visible: boolean;
 }
 
+/**
+ * Data contract and TypeScript shape for suite discovery options.
+ */
 export interface SuiteDiscoveryOptions {
   currentAppId: SuiteAppId;
   sharedDir?: string;
@@ -95,6 +126,9 @@ export interface SuiteDiscoveryOptions {
   platform?: NodeJS.Platform;
 }
 
+/**
+ * Data contract and TypeScript shape for installed registry record.
+ */
 interface InstalledRegistryRecord {
   id: SuiteAppId;
   mode: "packaged" | "source";
@@ -105,6 +139,11 @@ interface InstalledRegistryRecord {
 
 export const INSTALLED_APPS_REGISTRY_FILENAME = "installed-apps.json";
 
+/**
+ * Handles is valid source repo.
+ * @param dirPath — dir path input parameter.
+ * @param expectedPackageName — expected package name input parameter.
+ */
 function isValidSourceRepo(dirPath: string, expectedPackageName: string): { valid: boolean; version?: string } {
   try {
     const pkgPath = path.join(dirPath, "package.json");
@@ -126,6 +165,10 @@ function isValidSourceRepo(dirPath: string, expectedPackageName: string): { vali
   }
 }
 
+/**
+ * Handles is existing file.
+ * @param filePath — file path input parameter.
+ */
 function isExistingFile(filePath: string): boolean {
   try {
     return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
@@ -191,6 +234,10 @@ export function registerInstalledSuiteApp(opts: {
   }
 }
 
+/**
+ * Discovers installed suite apps.
+ * @param opts — opts input parameter.
+ */
 export function discoverInstalledSuiteApps(opts: SuiteDiscoveryOptions): SuiteAppDiscoveryResult {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
@@ -331,14 +378,25 @@ export function discoverInstalledSuiteApps(opts: SuiteDiscoveryOptions): SuiteAp
   };
 }
 
+/**
+ * Data contract and TypeScript shape for spawn function.
+ */
 export type SpawnFunction = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
+/**
+ * Data contract and TypeScript shape for suite launch result.
+ */
 export interface SuiteLaunchResult {
   ok: boolean;
   app?: InstalledSuiteApp;
   detail: string;
 }
 
+/**
+ * Resolves electron binary for source repo.
+ * @param repoDir — repo dir input parameter.
+ * @param platform — platform input parameter.
+ */
 export function resolveElectronBinaryForSourceRepo(repoDir: string, platform: NodeJS.Platform = process.platform): string {
   const binName = platform === "win32" ? "electron.exe" : "electron";
   const localElectron = path.join(repoDir, "node_modules", "electron", "dist", binName);
