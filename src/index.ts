@@ -33,3 +33,4 @@ export * from "./updater";
 export * from "./nws";
 export * from "./geo";
 export * from "./contracts";
+export * from "./diagnostics";
