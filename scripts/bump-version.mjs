@@ -67,6 +67,13 @@ export function readVersions(rootDir = process.cwd()) {
     const m = idxText.match(/export const SUITE_CORE_VERSION\s*=\s*"(\d+\.\d+\.\d+)"/);
     if (m) found["src/index.ts"] = m[1];
   }
+
+  const testPath = path.join(rootDir, "tests", "core.test.ts");
+  if (fs.existsSync(testPath)) {
+    const testText = fs.readFileSync(testPath, "utf-8");
+    const m = testText.match(/expect\(SUITE_CORE_VERSION\)\.toBe\("(\d+\.\d+\.\d+)"\)/);
+    if (m) found["tests/core.test.ts"] = m[1];
+  }
   return found;
 }
 
@@ -124,6 +131,19 @@ export function applyVersion(newVersion, rootDir = process.cwd()) {
     if (idxNext !== idxRaw) {
       fs.writeFileSync(indexPath, idxNext, "utf-8");
       changed.push("src/index.ts");
+    }
+  }
+
+  const testPath = path.join(rootDir, "tests", "core.test.ts");
+  if (fs.existsSync(testPath)) {
+    const testRaw = fs.readFileSync(testPath, "utf-8");
+    const testNext = testRaw.replace(
+      /(expect\(SUITE_CORE_VERSION\)\.toBe\(")\d+\.\d+\.\d+("\))/,
+      `$1${normalized}$2`
+    );
+    if (testNext !== testRaw) {
+      fs.writeFileSync(testPath, testNext, "utf-8");
+      changed.push("tests/core.test.ts");
     }
   }
   return changed;

@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-export const SUITE_CORE_VERSION = "0.6.0";
+export const SUITE_CORE_VERSION = "0.7.0";
 
 export * from "./sanitize";
 export * from "./suitePaths";
