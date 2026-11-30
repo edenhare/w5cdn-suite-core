@@ -14,6 +14,9 @@ Shared TypeScript core library for the **W5CDN Amateur Radio Desktop Suite**:
 - **`arrl.ts`** — Official ARRL Radiogram engine: `ARL ONE`–`ARL SEVENTY` dictionary, `computeArrlCheck`, `normalizeArrlHx`, `parseHxFlags`, `computeHxbExpiryIso`, `formatArrlRadiogramText`, `parseArrlRadiogramFileText` (two-way shared folder parser), `formatArrlBookText`, `buildServiceMessageDraft`, 1-Up/2-Up printable HTML generator, and atomic shared-folder `.txt` synchronizer.
 - **`digital.ts`** — LinBPQ / BPQ32 Telnet session client (`SP`/`ST` + `RMS:` Winlink prefix), Pat Winlink HTTP check, and Outbox drop-folder staging.
 - **`backup.ts`** — Atomic SQLite + `radiograms/*.txt` `.zip` backup builder and restorer (`buildSqliteBackupZip`, `restoreSqliteBackupZip`) with zip-slip, zip-bomb, and SQLite header verification.
+- **`suitePreferences.ts`** — 4-group W5CDN Suite Shared Preferences schema, sanitizer, and atomic two-way `W5CDN/shared/config.txt` persistence engine.
+- **`suiteLauncher.ts`** — Smart cross-app discovery and launcher (`discoverInstalledSuiteApps`, `registerInstalledSuiteApp`, `launchInstalledSuiteApp`) powering `#suiteAppSwitcher`.
+- **`windowState.ts`** — Persistent Electron window bounds and maximize-state engine (`loadSuiteWindowState`, `saveSuiteWindowState`).
 - **`updater.ts`** — Dual-mode application self-update engine (`checkForUpdate`, `applyStandaloneUpdate` with `SHA256SUMS.txt` cryptographic verification + pre-update `.bak` snapshot + detached installer launcher, and `applyGitUpdate`).
 
 ## Development & Testing
@@ -25,6 +28,8 @@ npm run build
 npm run test:cov
 npm run version:check
 ```
+
+- **Manual & Cross-App Contract Validation:** Follow [docs/MANUAL_UI_TEST_PLAN.md](docs/MANUAL_UI_TEST_PLAN.md) before cutting releases.
 
 ## Contributing & CLA
 
