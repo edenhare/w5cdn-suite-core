@@ -38,3 +38,10 @@ Contributions require signing the [Contributor License Agreement (CLA)](CLA.md) 
 ## License
 
 GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE).
+
+## Architecture, Editable draw.io Diagram & Operator Guide
+
+- **System Architecture & Cross-App Data Flows:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Editable draw.io Diagram & PNG:** [docs/architecture.drawio](docs/architecture.drawio) • [docs/architecture.png](docs/architecture.png)
+- **Operator User Guide ("How Do I ..."):** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
+- **Manual UI & Release QA Plan:** [docs/MANUAL_UI_TEST_PLAN.md](docs/MANUAL_UI_TEST_PLAN.md)
