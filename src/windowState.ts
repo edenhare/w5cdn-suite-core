@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomicSync } from "./sanitize";
 
 export interface SuiteWindowState {
   width: number;
@@ -75,7 +76,7 @@ export function saveSuiteWindowState(appDataDir: string, state: SuiteWindowState
       clean.x = Math.round(state.x);
       clean.y = Math.round(state.y);
     }
-    fs.writeFileSync(filePath, JSON.stringify(clean, null, 2) + "\n", "utf-8");
+    writeFileAtomicSync(filePath, JSON.stringify(clean, null, 2) + "\n");
   } catch {
     // Non-fatal if directory is read-only
   }
