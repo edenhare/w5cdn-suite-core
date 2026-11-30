@@ -90,7 +90,7 @@ import {
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.6.0");
+    expect(SUITE_CORE_VERSION).toBe("0.7.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
