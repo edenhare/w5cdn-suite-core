@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { RadiogramPrecedence } from "./arrl";
-import { cleanSingleLine, cleanUpper, sanitizeFolderPath } from "./sanitize";
+import { cleanSingleLine, cleanUpper, sanitizeFolderPath, writeFileAtomicSync } from "./sanitize";
 import { parseConfigText } from "./suitePaths";
 
 export type SuiteAppScope = "Net-Logger" | "NTS" | "RadioPlanner";
@@ -372,7 +372,7 @@ export function writeSharedSuitePreferences(
         lines.push("", "# --- Custom / Environment Overrides ---", ...customLines);
       }
       lines.push("");
-      fs.writeFileSync(sharedConfigPath, lines.join("\n"), "utf-8");
+      writeFileAtomicSync(sharedConfigPath, lines.join("\n"));
     } catch {
       // Non-fatal if read-only filesystem
     }

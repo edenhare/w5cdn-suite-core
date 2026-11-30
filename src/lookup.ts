@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { baseCallsign, utcNowIso } from "./sanitize";
+import { baseCallsign, utcNowIso, writeFileAtomicSync } from "./sanitize";
 
 const QRZ_URL = "https://xmldata.qrz.com/xml/current/";
 const CALLOOK_URL = "https://callook.info";
@@ -317,12 +317,16 @@ export function readSharedOperatorCache(
 
 export function writeSharedOperatorCache(
   sharedDir: string | null | undefined,
-  result: CallsignLookupResult
+  result: CallsignLookupResult,
+  opts?: { ttlDays?: number; maxEntries?: number }
 ): void {
   if (!sharedDir || !result?.found) return;
   const call = baseCallsign(String(result.callsign || "").trim().toUpperCase());
   if (!call) return;
   const filePath = path.join(sharedDir, SHARED_OPERATORS_CACHE_FILENAME);
+  const maxAgeMs = Math.max(1, opts?.ttlDays ?? 90) * 86_400_000;
+  const maxEntries = Math.max(1, opts?.maxEntries ?? 5000);
+  const nowMs = Date.now();
   try {
     fs.mkdirSync(sharedDir, { recursive: true });
     let map: Record<string, SharedCachedOperatorEntry> = {};
@@ -336,11 +340,21 @@ export function writeSharedOperatorCache(
         map = {};
       }
     }
+    delete map[call];
     map[call] = {
       result: { ...result, callsign: call },
       cached_at: utcNowIso(),
     };
-    fs.writeFileSync(filePath, JSON.stringify(map, null, 2) + "\n", "utf-8");
+    const validEntries = Object.entries(map)
+      .filter(([, entry]) => {
+        if (!entry || !entry.result?.found) return false;
+        const age = nowMs - Date.parse(entry.cached_at || "");
+        return Number.isFinite(age) && age <= maxAgeMs;
+      })
+      .reverse();
+    validEntries.sort((a, b) => Date.parse(b[1].cached_at || "") - Date.parse(a[1].cached_at || ""));
+    const pruned = Object.fromEntries(validEntries.slice(0, maxEntries));
+    writeFileAtomicSync(filePath, JSON.stringify(pruned, null, 2) + "\n");
   } catch {
     // Non-fatal if sharedDir is read-only
   }

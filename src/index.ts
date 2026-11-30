@@ -1,4 +1,4 @@
-export const SUITE_CORE_VERSION = "0.5.0";
+export const SUITE_CORE_VERSION = "0.6.0";
 
 export * from "./sanitize";
 export * from "./suitePaths";

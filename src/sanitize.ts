@@ -3,6 +3,7 @@
  * and frequency-band classification helpers for the W5CDN Amateur Radio Suite.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 
 export const CTRL_CHARS_RE = /[\x00-\x1f\x7f]/g;
@@ -109,6 +110,23 @@ export function safeChildPath(baseDir: string, filename: string): string {
     throw new Error(`File path escapes target directory: ${filename}`);
   }
   return fullPath;
+}
+
+export function writeFileAtomicSync(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf-8");
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup error
+    }
+    fs.writeFileSync(filePath, content, "utf-8");
+  }
 }
 
 export function csvSafeCell(val: unknown): string {

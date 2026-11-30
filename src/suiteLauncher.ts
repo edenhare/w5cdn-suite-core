@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SuiteAppId } from "./suitePaths";
-import { utcNowIso } from "./sanitize";
+import { utcNowIso, writeFileAtomicSync } from "./sanitize";
 
 export interface SuiteAppCatalogEntry {
   id: SuiteAppId;
@@ -185,7 +185,7 @@ export function registerInstalledSuiteApp(opts: {
       version: opts.version,
       updatedAt: utcNowIso(),
     };
-    fs.writeFileSync(regPath, JSON.stringify(existing, null, 2) + "\n", "utf-8");
+    writeFileAtomicSync(regPath, JSON.stringify(existing, null, 2) + "\n");
   } catch {
     // Non-fatal if sharedDir is read-only
   }

@@ -71,7 +71,7 @@ import {
 
 describe("sanitize & frequency helpers", () => {
   it("cleans strings, filenames, slugs, URLs, and hosts safely", () => {
-    expect(SUITE_CORE_VERSION).toBe("0.5.0");
+    expect(SUITE_CORE_VERSION).toBe("0.6.0");
     expect(utcNowIso(new Date("2026-11-28T12:34:56.789Z"))).toBe("2026-11-28T12:34:56Z");
     expect(cleanSingleLine("  hello \r\n world \x00 ", 50)).toBe("hello world");
     expect(cleanUpper("  w5cdn/p  ")).toBe("W5CDN/P");
@@ -575,6 +575,20 @@ describe("arrl radiogram formatting, parsing, printing & file sync", () => {
       expect(cachedOp?.from_cache).toBe(true);
       expect(cachedOp?.name).toBe("EDEN HARE");
       expect(cachedOp?.grid).toBe("EM22");
+
+      // Verify maxEntries pruning on shared operator cache
+      writeSharedOperatorCache(
+        sharedDir,
+        {
+          ...cachedOp!,
+          source: "qrz",
+          callsign: "K5NEW",
+          name: "NEW OP",
+        },
+        { maxEntries: 1 }
+      );
+      expect(readSharedOperatorCache(sharedDir, "W5CDN", 30)).toBeNull();
+      expect(readSharedOperatorCache(sharedDir, "K5NEW", 30)?.name).toBe("NEW OP");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
