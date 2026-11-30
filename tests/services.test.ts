@@ -262,6 +262,43 @@ describe("lookup, digital, backup & updater", () => {
       expect(pushRes.ok).toBe(true);
 
       await new Promise<void>((r) => srv.close(() => r()));
+
+      // Missing destination and missing BPQ config error branches
+      const noDestPkt = await pushRadiogramDigital(
+        rg,
+        { radiogram_id: 1, mode: "packet", to_address: "" },
+        { ...outboxCfg, default_to: "" },
+        ""
+      );
+      expect(noDestPkt.ok).toBe(false);
+      const noDestWl = await pushRadiogramDigital(
+        rg,
+        { radiogram_id: 1, mode: "winlink", to_address: "" },
+        { ...outboxCfg, default_to: "" },
+        ""
+      );
+      expect(noDestWl.ok).toBe(false);
+      const missingBpqTest = await testBpqTelnetConnection({ ...outboxCfg, bpq_host: "", bpq_user: "" }, "");
+      expect(missingBpqTest.ok).toBe(false);
+
+      // Rejected password server
+      const badSrv = net.createServer((sock) => {
+        sock.write("user:\r\n");
+        sock.on("data", (buf) => {
+          const txt = buf.toString("utf-8");
+          if (txt.includes("W5CDN")) sock.write("password:\r\n");
+          else if (txt.includes("wrong")) sock.write("Invalid password - access denied\r\n");
+          else if (txt.trim() === "B") {
+            sock.write("73 Bye\r\n");
+            sock.end();
+          }
+        });
+      });
+      await new Promise<void>((r) => badSrv.listen(0, "127.0.0.1", () => r()));
+      const badPort = (badSrv.address() as net.AddressInfo).port;
+      const rejectedTest = await testBpqTelnetConnection({ ...bpqCfg, bpq_port: badPort }, "wrong");
+      expect(rejectedTest.ok).toBe(false);
+      await new Promise<void>((r) => badSrv.close(() => r()));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

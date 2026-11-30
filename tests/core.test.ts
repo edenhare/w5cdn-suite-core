@@ -561,6 +561,40 @@ describe("arrl radiogram formatting, parsing, printing & file sync", () => {
       });
       expect(afterUninstall.otherApps.map((a) => a.id)).toEqual(["RadioPlanner"]);
 
+      // Direct exe in installRoot + W5CDN_SUITE_INSTALL_ROOTS env var + packaged registry entry + spawn failure handling
+      const directExe = path.join(installRoot, "W5CDN Net Logger.exe");
+      fs.writeFileSync(directExe, "binary");
+      registerInstalledSuiteApp({
+        sharedDir,
+        appId: "Net-Logger",
+        mode: "packaged",
+        launchPath: directExe,
+        version: "0.4.0",
+      });
+      const envDisc = discoverInstalledSuiteApps({
+        currentAppId: "NTS",
+        sharedDir,
+        includeDefaultInstallRoots: false,
+        platform: "win32",
+        env: { W5CDN_SUITE_INSTALL_ROOTS: installRoot },
+      });
+      expect(envDisc.otherApps.some((a) => a.id === "Net-Logger")).toBe(true);
+
+      const failLaunch = launchInstalledSuiteApp(
+        "Net-Logger",
+        {
+          currentAppId: "NTS",
+          sharedDir,
+          installRoots: [installRoot],
+          includeDefaultInstallRoots: false,
+        },
+        (() => {
+          throw new Error("spawn EACCES");
+        }) as unknown as typeof import("node:child_process").spawn
+      );
+      expect(failLaunch.ok).toBe(false);
+      expect(failLaunch.detail).toContain("spawn EACCES");
+
       // 6. Window state persistence & shared operator lookup cache
       const defWin = loadSuiteWindowState(tmp, { width: 1400, height: 880 });
       expect(defWin).toEqual({ width: 1400, height: 880, isMaximized: false });

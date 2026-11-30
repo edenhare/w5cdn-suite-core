@@ -90,7 +90,7 @@ describe("cross-suite data contracts & runtime validators", () => {
     expect(plainMapRes.ok).toBe(true);
 
     // Reject malformed JSON and non-object preset
-    expect( validateSuiteRepeaterPresetContract(null).ok).toBe(false);
+    expect(validateSuiteRepeaterPresetContract(null).ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson(null).ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson("{not-json").ok).toBe(false);
     expect(parseNetLoggerRepeaterPresetsJson([]).ok).toBe(false);
