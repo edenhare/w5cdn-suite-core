@@ -238,6 +238,11 @@ export function parseSha256Sums(text: string): Record<string, string> {
     const baseName = path.posix.basename(filePart);
     if (SHA256_HEX_RE.test(digest) && baseName) {
       out[baseName] = digest;
+      // GitHub Releases automatically replaces spaces with dots in uploaded asset names.
+      const dotNormalized = baseName.replace(/ /g, ".");
+      if (dotNormalized !== baseName && !out[dotNormalized]) {
+        out[dotNormalized] = digest;
+      }
     }
   }
   return out;
@@ -393,14 +398,8 @@ export function writeStandaloneHelperScript(opts: {
     const scriptText = [
       "@echo off",
       "setlocal",
-      `set "TARGET_PID=${opts.pid}"`,
       `set "INSTALLER_PATH=${opts.installerPath}"`,
-      ":wait_exit",
-      'tasklist /FI "PID eq %TARGET_PID%" 2>NUL | find /I "%TARGET_PID%" >NUL',
-      "if not errorlevel 1 (",
-      "  timeout /t 1 /nobreak >NUL",
-      "  goto wait_exit",
-      ")",
+      "ping -n 3 127.0.0.1 >NUL",
       'start "" "%INSTALLER_PATH%"',
       "endlocal",
       "",
@@ -487,7 +486,7 @@ export async function applyStandaloneUpdate(opts: {
   }
 
   const checksums = parseSha256Sums(checksumText);
-  const expectedHash = checksums[cleanAssetName];
+  const expectedHash = checksums[cleanAssetName] ?? checksums[cleanAssetName.replace(/ /g, ".")];
   if (!expectedHash) {
     throw new UpdateError("checksum_missing");
   }
@@ -545,23 +544,16 @@ export async function applyStandaloneUpdate(opts: {
       W5CDN_INSTALLER_PATH: archivePath,
     };
     if (plat === "win32") {
-      const child = spawn(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-WindowStyle",
-          "Hidden",
-          "-Command",
-          "Wait-Process -Id ([int]$env:W5CDN_TARGET_PID) -ErrorAction SilentlyContinue; Unblock-File -LiteralPath $env:W5CDN_INSTALLER_PATH -ErrorAction SilentlyContinue; Start-Process -FilePath $env:W5CDN_INSTALLER_PATH",
-        ],
-        {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-          env: childEnv,
-        }
-      );
+      // Windows PowerShell 5.1 silently exits with code 0 without running -Command when spawned
+      // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the staged batch helper
+      // survives parent exit reliably and launches the NSIS installer GUI in the foreground.
+      const comspec = process.env.ComSpec || "cmd.exe";
+      const child = spawn(comspec, ["/d", "/c", helperScript], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: childEnv,
+      });
       child.unref();
     } else {
       const child = spawn(

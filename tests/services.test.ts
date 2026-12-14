@@ -464,6 +464,10 @@ describe("lookup, digital, backup & updater", () => {
       const fakeHash = crypto.createHash("sha256").update(fakeExe).digest("hex");
       const sumsText = `${fakeHash}  W5CDN-NTS-Setup-0.2.0.exe\n`;
       expect(parseSha256Sums(sumsText)["W5CDN-NTS-Setup-0.2.0.exe"]).toBe(fakeHash);
+      // GitHub Releases replaces spaces with dots on uploaded assets; parseSha256Sums indexes both.
+      const spacedSums = `${fakeHash}  W5CDN Net Logger Setup 0.5.0.exe\n`;
+      expect(parseSha256Sums(spacedSums)["W5CDN Net Logger Setup 0.5.0.exe"]).toBe(fakeHash);
+      expect(parseSha256Sums(spacedSums)["W5CDN.Net.Logger.Setup.0.5.0.exe"]).toBe(fakeHash);
 
       const mockFetch = (async (input: RequestInfo | URL) => {
         const u = String(input);
@@ -550,6 +554,10 @@ describe("lookup, digital, backup & updater", () => {
       expect(applied.ok).toBe(true);
       expect(applied.backup_created).toBe(true);
       expect(verifySha256(String(applied.installer_path), fakeHash)).toBe(true);
+      const batText = fs.readFileSync(String(applied.helper_script), "utf-8");
+      expect(batText).toContain("ping -n 3 127.0.0.1 >NUL");
+      expect(batText).toContain('start "" "%INSTALLER_PATH%"');
+      expect(batText).not.toContain("timeout /t");
 
       // Test applyGitUpdate against a local bare origin repository
       const bareRepo = path.join(tmp, "origin.git");
