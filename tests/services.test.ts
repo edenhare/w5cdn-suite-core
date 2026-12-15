@@ -35,6 +35,7 @@ import {
   buildNtsBbsSubject,
   buildSqliteBackupZip,
   checkForUpdate,
+  cleanupUpdateStaging,
   detectInstallMode,
   isNewerVersion,
   parseSemver,
@@ -415,6 +416,10 @@ describe("lookup, digital, backup & updater", () => {
         platformName: "win32",
       });
       expect(fs.existsSync(winScript)).toBe(true);
+      const winFallbackText = fs.readFileSync(winScript, "utf-8");
+      expect(winFallbackText).toContain('start "" /wait "%INSTALLER_PATH%"');
+      expect(winFallbackText).toContain('del /f /q "%INSTALLER_PATH%"');
+      expect(winFallbackText).toContain('del /f /q "%~f0"');
 
       process.env.APPIMAGE = "/tmp/fake.AppImage";
       const linuxScript = writeStandaloneHelperScript({
@@ -425,6 +430,10 @@ describe("lookup, digital, backup & updater", () => {
       });
       delete process.env.APPIMAGE;
       expect(fs.existsSync(linuxScript)).toBe(true);
+      const linuxScriptText = fs.readFileSync(linuxScript, "utf-8");
+      expect(linuxScriptText).toContain('rm -f "$NEW_PKG"');
+      expect(linuxScriptText).toContain('rm -f "$0"');
+      expect(linuxScriptText).toContain('rmdir "$STAGING_DIR"');
 
       // Missing checksum in SHA256SUMS.txt
       await expect(
@@ -576,7 +585,48 @@ describe("lookup, digital, backup & updater", () => {
       expect(batText).toContain("ping -n 3 127.0.0.1 >NUL");
       expect(batText).toContain('"%INSTALLER_PATH%" /S /D=C:\\Users\\Test\\AppData\\Local\\Programs\\W5CDN\\W5CDN NTS Traffic Manager');
       expect(batText).toContain('if exist "%RELAUNCH_EXE%" start "" "%RELAUNCH_EXE%"');
+      expect(batText).toContain('del /f /q "%INSTALLER_PATH%"');
+      expect(batText).toContain('cd /d "%TEMP%"');
+      expect(batText).toContain('del /f /q "%~f0"');
+      expect(batText).toContain(`rmdir "${path.resolve(tmp, "_update_staging")}"`);
       expect(batText).not.toContain("timeout /t");
+
+      // cleanupUpdateStaging removes downloaded installers + helper scripts and removes empty _update_staging
+      const cleanedCount = cleanupUpdateStaging(tmp);
+      expect(cleanedCount).toBe(2);
+      expect(fs.existsSync(path.join(tmp, "_update_staging"))).toBe(false);
+      expect(fs.existsSync(path.join(tmp, "nts_traffic.pre_update.bak"))).toBe(true);
+      expect(cleanupUpdateStaging(tmp)).toBe(0);
+
+      // On Windows, verify end-to-end execution of the generated batch helper deletes installer, bat, and staging dir
+      if (process.platform === "win32") {
+        const liveBase = fs.mkdtempSync(path.join(os.tmpdir(), "sc-bat-live-"));
+        try {
+          const liveStaging = path.join(liveBase, "_update_staging");
+          fs.mkdirSync(liveStaging, { recursive: true });
+          const markerFile = path.join(liveBase, "installed.txt");
+          const fakeInstaller = path.join(liveStaging, "fake_setup.cmd");
+          fs.writeFileSync(fakeInstaller, `@echo off\r\necho ok > "${markerFile}"\r\nexit 0\r\n`, "utf-8");
+          const liveBat = writeStandaloneHelperScript({
+            stagingRoot: liveStaging,
+            installerPath: fakeInstaller,
+            pid: process.pid,
+            platformName: "win32",
+          });
+          expect(fs.existsSync(liveBat)).toBe(true);
+          execFileSync("cmd.exe", ["/d", "/c", "_apply_update.bat"], {
+            cwd: liveStaging,
+            windowsHide: true,
+            timeout: 20000,
+          });
+          expect(fs.existsSync(markerFile)).toBe(true);
+          expect(fs.existsSync(fakeInstaller)).toBe(false);
+          expect(fs.existsSync(liveBat)).toBe(false);
+          expect(fs.existsSync(liveStaging)).toBe(false);
+        } finally {
+          fs.rmSync(liveBase, { recursive: true, force: true });
+        }
+      }
 
       // Test applyGitUpdate against a local bare origin repository
       const bareRepo = path.join(tmp, "origin.git");

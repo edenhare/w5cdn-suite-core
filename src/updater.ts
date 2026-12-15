@@ -415,6 +415,59 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const STAGING_CLEANUP_EXTENSIONS = [".exe", ".appimage", ".zip", ".dmg"];
+const STAGING_HELPER_FILES = new Set(["_apply_update.bat", "_apply_update.sh"]);
+
+function trimTrailingSlashes(raw: string): string {
+  let out = raw;
+  while (out.endsWith("\\") || out.endsWith("/")) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
+/**
+ * Removes leftover downloaded installer packages and helper scripts from `<baseDir>/_update_staging`
+ * and deletes the staging directory when empty. Safe to call on app startup and before staging a new update.
+ */
+export function cleanupUpdateStaging(baseDir: string): number {
+  if (!baseDir) return 0;
+  const stagingAbs = path.resolve(path.join(baseDir, "_update_staging"));
+  if (!fs.existsSync(stagingAbs)) return 0;
+
+  let removed = 0;
+  try {
+    const entries = fs.readdirSync(stagingAbs);
+    for (const entry of entries) {
+      const target = path.resolve(stagingAbs, entry);
+      if (!target.startsWith(stagingAbs + path.sep)) continue;
+      const low = entry.toLowerCase();
+      const isCleanupTarget =
+        STAGING_HELPER_FILES.has(low) ||
+        STAGING_CLEANUP_EXTENSIONS.some((ext) => low.endsWith(ext));
+      if (!isCleanupTarget) continue;
+      try {
+        if (fs.statSync(target).isFile()) {
+          fs.unlinkSync(target);
+          removed += 1;
+        }
+      } catch {
+        // Non-fatal if an installer handle is still briefly held
+      }
+    }
+    try {
+      if (fs.readdirSync(stagingAbs).length === 0) {
+        fs.rmdirSync(stagingAbs);
+      }
+    } catch {
+      // Non-fatal if directory is non-empty or temporarily busy
+    }
+  } catch {
+    // Non-fatal cleanup error
+  }
+  return removed;
+}
+
 export function writeStandaloneHelperScript(opts: {
   stagingRoot: string;
   installerPath: string;
@@ -428,10 +481,8 @@ export function writeStandaloneHelperScript(opts: {
     const scriptPath = path.join(opts.stagingRoot, "_apply_update.bat");
     const safeRelaunch = sanitizeBatchPath(opts.relaunchExePath);
     const rawInstallDir = opts.installDir || (safeRelaunch ? path.dirname(safeRelaunch) : "");
-    let safeInstallDir = sanitizeBatchPath(rawInstallDir);
-    while (safeInstallDir.endsWith("\\") || safeInstallDir.endsWith("/")) {
-      safeInstallDir = safeInstallDir.slice(0, -1);
-    }
+    const safeInstallDir = trimTrailingSlashes(sanitizeBatchPath(rawInstallDir));
+    const safeStagingDir = trimTrailingSlashes(sanitizeBatchPath(opts.stagingRoot));
     const lines = [
       "@echo off",
       "setlocal",
@@ -450,9 +501,24 @@ export function writeStandaloneHelperScript(opts: {
         );
       }
     } else {
-      lines.push('start "" "%INSTALLER_PATH%"');
+      lines.push('start "" /wait "%INSTALLER_PATH%"');
     }
-    lines.push("endlocal", "");
+    // Clean up downloaded installer (with brief retry in case AV or OS holds a handle),
+    // then leave the staging directory so this helper script and empty staging folder delete cleanly.
+    lines.push(
+      "ping -n 2 127.0.0.1 >NUL",
+      'del /f /q "%INSTALLER_PATH%" >NUL 2>&1',
+      'if exist "%INSTALLER_PATH%" (',
+      "  ping -n 4 127.0.0.1 >NUL",
+      '  del /f /q "%INSTALLER_PATH%" >NUL 2>&1',
+      ")",
+      "endlocal",
+      'cd /d "%TEMP%" >NUL 2>&1',
+      safeStagingDir
+        ? `(goto) 2>nul & del /f /q "%~f0" >NUL 2>&1 & rmdir "${safeStagingDir}" >NUL 2>&1`
+        : '(goto) 2>nul & del /f /q "%~f0" >NUL 2>&1',
+      ""
+    );
     fs.writeFileSync(scriptPath, lines.join("\r\n"), "utf-8");
     return scriptPath;
   }
@@ -464,6 +530,7 @@ export function writeStandaloneHelperScript(opts: {
     "set -euo pipefail",
     `TARGET_PID=${opts.pid}`,
     `NEW_PKG="${opts.installerPath}"`,
+    `STAGING_DIR="${opts.stagingRoot}"`,
     'while kill -0 "$TARGET_PID" 2>/dev/null; do sleep 0.5; done',
     'chmod +x "$NEW_PKG" 2>/dev/null || true',
   ];
@@ -471,7 +538,10 @@ export function writeStandaloneHelperScript(opts: {
     scriptLines.push(
       `cp -f "$NEW_PKG" "${currentAppImage}"`,
       `chmod +x "${currentAppImage}"`,
-      `nohup "${currentAppImage}" >/dev/null 2>&1 &`
+      'rm -f "$NEW_PKG"',
+      `nohup "${currentAppImage}" >/dev/null 2>&1 &`,
+      'rm -f "$0"',
+      'rmdir "$STAGING_DIR" 2>/dev/null || true'
     );
   } else {
     scriptLines.push('nohup "$NEW_PKG" >/dev/null 2>&1 &');
@@ -534,6 +604,7 @@ export async function applyStandaloneUpdate(opts: {
       throw new UpdateError("archive_invalid_name");
     }
 
+    cleanupUpdateStaging(opts.baseDir);
     const stagingRoot = path.join(opts.baseDir, "_update_staging");
     fs.mkdirSync(stagingRoot, { recursive: true });
     const stagingAbs = path.resolve(stagingRoot);
@@ -692,11 +763,14 @@ export async function applyStandaloneUpdate(opts: {
         ...process.env,
         W5CDN_TARGET_PID: String(process.pid),
         W5CDN_INSTALLER_PATH: archivePath,
+        W5CDN_HELPER_SCRIPT: helperScript,
+        W5CDN_STAGING_DIR: stagingAbs,
       };
       if (plat === "win32") {
         // Windows PowerShell 5.1 silently exits with code 0 without running -Command when spawned
         // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the fixed local batch
-        // filename inside stagingAbs survives parent exit reliably, installs silently, and relaunches.
+        // filename inside stagingAbs survives parent exit reliably, installs silently, relaunches,
+        // and deletes the installer and helper script once complete.
         const child = spawn("cmd.exe", ["/d", "/c", "_apply_update.bat"], {
           cwd: stagingAbs,
           detached: true,
@@ -710,7 +784,7 @@ export async function applyStandaloneUpdate(opts: {
           "/bin/sh",
           [
             "-c",
-            'while kill -0 "$W5CDN_TARGET_PID" 2>/dev/null; do sleep 0.5; done; chmod +x "$W5CDN_INSTALLER_PATH" 2>/dev/null || true; if [ -n "$APPIMAGE" ]; then cp -f "$W5CDN_INSTALLER_PATH" "$APPIMAGE" && chmod +x "$APPIMAGE" && nohup "$APPIMAGE" >/dev/null 2>&1 & else nohup "$W5CDN_INSTALLER_PATH" >/dev/null 2>&1 & fi',
+            'while kill -0 "$W5CDN_TARGET_PID" 2>/dev/null; do sleep 0.5; done; chmod +x "$W5CDN_INSTALLER_PATH" 2>/dev/null || true; if [ -n "$APPIMAGE" ]; then if cp -f "$W5CDN_INSTALLER_PATH" "$APPIMAGE" && chmod +x "$APPIMAGE"; then rm -f "$W5CDN_INSTALLER_PATH" "$W5CDN_HELPER_SCRIPT"; rmdir "$W5CDN_STAGING_DIR" 2>/dev/null || true; nohup "$APPIMAGE" >/dev/null 2>&1 & fi; else nohup "$W5CDN_INSTALLER_PATH" >/dev/null 2>&1 & fi',
           ],
           {
             detached: true,
