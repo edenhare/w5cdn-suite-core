@@ -535,6 +535,7 @@ describe("lookup, digital, backup & updater", () => {
         })
       ).rejects.toThrow(UpdateError);
 
+      const progressStages: string[] = [];
       const applied = await applyStandaloneUpdate({
         baseDir: tmp,
         currentVersion: "0.1.0",
@@ -543,8 +544,20 @@ describe("lookup, digital, backup & updater", () => {
         assetUrl: check.asset_url,
         checksumUrl: check.checksum_url,
         platformName: "win32",
-        fetchFn: mockFetch,
+        installDir: "C:\\Users\\Test\\AppData\\Local\\Programs\\W5CDN\\W5CDN NTS Traffic Manager",
+        relaunchExePath: "C:\\Users\\Test\\AppData\\Local\\Programs\\W5CDN\\W5CDN NTS Traffic Manager\\W5CDN NTS Traffic Manager.exe",
+        fetchFn: (async (input: RequestInfo | URL) => {
+          const u = String(input);
+          if (u.endsWith(".exe")) {
+            return new Response(fakeExe, {
+              status: 200,
+              headers: { "content-length": String(fakeExe.byteLength) },
+            });
+          }
+          return mockFetch(input);
+        }) as typeof fetch,
         spawnHelper: false,
+        onProgress: (ev) => progressStages.push(ev.stage),
         createPreUpdateBackupFn: async () => {
           const bak = path.join(tmp, "nts_traffic.pre_update.bak");
           fs.writeFileSync(bak, "bak");
@@ -554,9 +567,15 @@ describe("lookup, digital, backup & updater", () => {
       expect(applied.ok).toBe(true);
       expect(applied.backup_created).toBe(true);
       expect(verifySha256(String(applied.installer_path), fakeHash)).toBe(true);
+      expect(progressStages).toContain("checking");
+      expect(progressStages).toContain("downloading");
+      expect(progressStages).toContain("verifying");
+      expect(progressStages).toContain("backing_up");
+      expect(progressStages).toContain("installing");
       const batText = fs.readFileSync(String(applied.helper_script), "utf-8");
       expect(batText).toContain("ping -n 3 127.0.0.1 >NUL");
-      expect(batText).toContain('start "" "%INSTALLER_PATH%"');
+      expect(batText).toContain('"%INSTALLER_PATH%" /S /D=C:\\Users\\Test\\AppData\\Local\\Programs\\W5CDN\\W5CDN NTS Traffic Manager');
+      expect(batText).toContain('if exist "%RELAUNCH_EXE%" start "" "%RELAUNCH_EXE%"');
       expect(batText).not.toContain("timeout /t");
 
       // Test applyGitUpdate against a local bare origin repository
