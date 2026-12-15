@@ -386,25 +386,71 @@ export async function checkForUpdate(opts: {
   };
 }
 
+export type UpdateProgressStage =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "backing_up"
+  | "installing"
+  | "error";
+
+export interface UpdateProgressEvent {
+  stage: UpdateProgressStage;
+  percent: number | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  message: string;
+}
+
+const UNSAFE_BAT_CHARS_RE = /[&|<>^%!"\r\n]/;
+
+function sanitizeBatchPath(raw?: string): string {
+  const cleaned = String(raw || "").trim();
+  if (!cleaned || UNSAFE_BAT_CHARS_RE.test(cleaned)) return "";
+  return cleaned;
+}
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function writeStandaloneHelperScript(opts: {
   stagingRoot: string;
   installerPath: string;
   pid: number;
   platformName?: string;
+  installDir?: string;
+  relaunchExePath?: string;
 }): string {
   const plat = (opts.platformName || process.platform).toLowerCase();
   if (plat === "win32") {
     const scriptPath = path.join(opts.stagingRoot, "_apply_update.bat");
-    const scriptText = [
+    const safeRelaunch = sanitizeBatchPath(opts.relaunchExePath);
+    const rawInstallDir = opts.installDir || (safeRelaunch ? path.dirname(safeRelaunch) : "");
+    const safeInstallDir = sanitizeBatchPath(rawInstallDir).replace(/[\\/]+$/, "");
+    const lines = [
       "@echo off",
       "setlocal",
       `set "INSTALLER_PATH=${opts.installerPath}"`,
       "ping -n 3 127.0.0.1 >NUL",
-      'start "" "%INSTALLER_PATH%"',
-      "endlocal",
-      "",
-    ].join("\r\n");
-    fs.writeFileSync(scriptPath, scriptText, "utf-8");
+    ];
+    if (safeInstallDir && opts.installerPath.toLowerCase().endsWith(".exe")) {
+      // NSIS silent install into exact existing directory (/D= must be last and unquoted per NSIS spec),
+      // followed by automatic relaunch of the updated app executable.
+      lines.push(`"%INSTALLER_PATH%" /S /D=${safeInstallDir}`);
+      if (safeRelaunch) {
+        lines.push(
+          `set "RELAUNCH_EXE=${safeRelaunch}"`,
+          "ping -n 2 127.0.0.1 >NUL",
+          'if exist "%RELAUNCH_EXE%" start "" "%RELAUNCH_EXE%"'
+        );
+      }
+    } else {
+      lines.push('start "" "%INSTALLER_PATH%"');
+    }
+    lines.push("endlocal", "");
+    fs.writeFileSync(scriptPath, lines.join("\r\n"), "utf-8");
     return scriptPath;
   }
 
@@ -440,150 +486,255 @@ export async function applyStandaloneUpdate(opts: {
   assetUrl: string;
   checksumUrl: string;
   platformName?: string;
+  installDir?: string;
+  relaunchExePath?: string;
   fetchFn?: typeof fetch;
   createPreUpdateBackupFn?: () => Promise<string | null>;
   spawnHelper?: boolean;
+  onProgress?: (event: UpdateProgressEvent) => void;
   onRestartRequested?: () => void;
 }): Promise<Record<string, unknown>> {
   const appName = opts.appName || "W5CDN Application";
-  const safeAssetUrl = validateDownloadUrl(opts.assetUrl);
-  const safeChecksumUrl = validateDownloadUrl(opts.checksumUrl);
-  const cleanAssetName = path.basename(String(opts.assetName || "").trim());
-  const lowName = cleanAssetName.toLowerCase();
-
-  if (
-    !cleanAssetName ||
-    !(lowName.endsWith(".exe") || lowName.endsWith(".appimage") || lowName.endsWith(".zip") || lowName.endsWith(".dmg")) ||
-    cleanAssetName.includes("/") ||
-    cleanAssetName.includes("\\") ||
-    cleanAssetName.includes("..")
-  ) {
-    throw new UpdateError("archive_invalid_name");
-  }
-
-  const stagingRoot = path.join(opts.baseDir, "_update_staging");
-  fs.mkdirSync(stagingRoot, { recursive: true });
-  const stagingAbs = path.resolve(stagingRoot);
-  const archivePath = path.resolve(stagingAbs, cleanAssetName);
-  if (!archivePath.startsWith(stagingAbs + path.sep)) {
-    throw new UpdateError("archive_invalid_name");
-  }
-
-  const doFetch = opts.fetchFn ?? fetch;
-  const userAgent = `${appName.replace(/\s+/g, "-")}/${opts.currentVersion}`;
-
-  // 1. Download and parse SHA256SUMS.txt
-  let checksumText: string;
-  try {
-    const sumResp = await doFetch(safeChecksumUrl, {
-      headers: { "User-Agent": userAgent },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!sumResp.ok) throw new Error(`HTTP ${sumResp.status}`);
-    checksumText = await sumResp.text();
-  } catch {
-    throw new UpdateError("download_failed");
-  }
-
-  const checksums = parseSha256Sums(checksumText);
-  const expectedHash = checksums[cleanAssetName] ?? checksums[cleanAssetName.replace(/ /g, ".")];
-  if (!expectedHash) {
-    throw new UpdateError("checksum_missing");
-  }
-
-  // 2. Download release installer/package with strict size cap
-  try {
-    const pkgResp = await doFetch(safeAssetUrl, {
-      headers: { "User-Agent": userAgent },
-      signal: AbortSignal.timeout(180000),
-    });
-    if (!pkgResp.ok) throw new Error(`HTTP ${pkgResp.status}`);
-    const arrBuf = await pkgResp.arrayBuffer();
-    if (arrBuf.byteLength > MAX_UPDATE_ARCHIVE_BYTES) {
-      throw new UpdateError("download_too_large");
-    }
-    fs.writeFileSync(archivePath, Buffer.from(arrBuf));
-  } catch (err) {
-    if (err instanceof UpdateError) throw err;
-    throw new UpdateError("download_failed");
-  }
-
-  // 3. Verify SHA-256 integrity before creating backup or launching installer
-  if (!verifySha256(archivePath, expectedHash)) {
+  const emitProgress = (
+    stage: UpdateProgressStage,
+    message: string,
+    downloadedBytes = 0,
+    totalBytes = 0,
+    percent: number | null = null
+  ): void => {
     try {
-      fs.unlinkSync(archivePath);
-    } catch {
-      // ignore
-    }
-    throw new UpdateError("checksum_mismatch");
-  }
-
-  // 4. Create pre-update backup snapshot
-  let backupPath: string | null = null;
-  if (opts.createPreUpdateBackupFn) {
-    try {
-      backupPath = await opts.createPreUpdateBackupFn();
-    } catch {
-      backupPath = null;
-    }
-  }
-
-  // 5. Write & launch detached OS installer helper script
-  const helperScript = writeStandaloneHelperScript({
-    stagingRoot: stagingAbs,
-    installerPath: archivePath,
-    pid: process.pid,
-    platformName: opts.platformName,
-  });
-
-  if (opts.spawnHelper !== false) {
-    const plat = (opts.platformName || process.platform).toLowerCase();
-    const childEnv = {
-      ...process.env,
-      W5CDN_TARGET_PID: String(process.pid),
-      W5CDN_INSTALLER_PATH: archivePath,
-    };
-    if (plat === "win32") {
-      // Windows PowerShell 5.1 silently exits with code 0 without running -Command when spawned
-      // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the staged batch helper
-      // survives parent exit reliably and launches the NSIS installer GUI in the foreground.
-      const comspec = process.env.ComSpec || "cmd.exe";
-      const child = spawn(comspec, ["/d", "/c", helperScript], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env: childEnv,
+      opts.onProgress?.({
+        stage,
+        percent,
+        downloaded_bytes: downloadedBytes,
+        total_bytes: totalBytes,
+        message,
       });
-      child.unref();
-    } else {
-      const child = spawn(
-        "/bin/sh",
-        [
-          "-c",
-          'while kill -0 "$W5CDN_TARGET_PID" 2>/dev/null; do sleep 0.5; done; chmod +x "$W5CDN_INSTALLER_PATH" 2>/dev/null || true; if [ -n "$APPIMAGE" ]; then cp -f "$W5CDN_INSTALLER_PATH" "$APPIMAGE" && chmod +x "$APPIMAGE" && nohup "$APPIMAGE" >/dev/null 2>&1 & else nohup "$W5CDN_INSTALLER_PATH" >/dev/null 2>&1 & fi',
-        ],
-        {
+    } catch {
+      // non-fatal progress callback error
+    }
+  };
+
+  try {
+    const safeAssetUrl = validateDownloadUrl(opts.assetUrl);
+    const safeChecksumUrl = validateDownloadUrl(opts.checksumUrl);
+    const cleanAssetName = path.basename(String(opts.assetName || "").trim());
+    const lowName = cleanAssetName.toLowerCase();
+
+    if (
+      !cleanAssetName ||
+      !(lowName.endsWith(".exe") || lowName.endsWith(".appimage") || lowName.endsWith(".zip") || lowName.endsWith(".dmg")) ||
+      cleanAssetName.includes("/") ||
+      cleanAssetName.includes("\\") ||
+      cleanAssetName.includes("..")
+    ) {
+      throw new UpdateError("archive_invalid_name");
+    }
+
+    const stagingRoot = path.join(opts.baseDir, "_update_staging");
+    fs.mkdirSync(stagingRoot, { recursive: true });
+    const stagingAbs = path.resolve(stagingRoot);
+    const archivePath = path.resolve(stagingAbs, cleanAssetName);
+    if (!archivePath.startsWith(stagingAbs + path.sep)) {
+      throw new UpdateError("archive_invalid_name");
+    }
+
+    const doFetch = opts.fetchFn ?? fetch;
+    const userAgent = `${appName.replace(/\s+/g, "-")}/${opts.currentVersion}`;
+
+    // 1. Download and parse SHA256SUMS.txt
+    emitProgress("checking", "Fetching SHA-256 verification checksums...", 0, 0, 0);
+    let checksumText: string;
+    try {
+      const sumResp = await doFetch(safeChecksumUrl, {
+        headers: { "User-Agent": userAgent },
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!sumResp.ok) throw new Error(`HTTP ${sumResp.status}`);
+      checksumText = await sumResp.text();
+    } catch {
+      throw new UpdateError("download_failed");
+    }
+
+    const checksums = parseSha256Sums(checksumText);
+    const expectedHash = checksums[cleanAssetName] ?? checksums[cleanAssetName.replace(/ /g, ".")];
+    if (!expectedHash) {
+      throw new UpdateError("checksum_missing");
+    }
+
+    // 2. Download release installer/package with streaming progress & strict size cap
+    let totalBytes = 0;
+    let downloadedBytes = 0;
+    try {
+      const pkgResp = await doFetch(safeAssetUrl, {
+        headers: { "User-Agent": userAgent },
+        signal: AbortSignal.timeout(180000),
+      });
+      if (!pkgResp.ok) throw new Error(`HTTP ${pkgResp.status}`);
+      const contentLengthHeader = Number.parseInt(pkgResp.headers.get("content-length") || "0", 10);
+      totalBytes = Number.isFinite(contentLengthHeader) && contentLengthHeader > 0 ? contentLengthHeader : 0;
+      emitProgress(
+        "downloading",
+        totalBytes > 0 ? `Downloading installer (0.0 / ${formatMb(totalBytes)})...` : "Downloading installer...",
+        0,
+        totalBytes,
+        totalBytes > 0 ? 0 : null
+      );
+
+      if (pkgResp.body && typeof pkgResp.body.getReader === "function") {
+        const reader = pkgResp.body.getReader();
+        const chunks: Buffer[] = [];
+        let lastEmitAt = 0;
+        let lastPct = -1;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          downloadedBytes += value.byteLength;
+          if (downloadedBytes > MAX_UPDATE_ARCHIVE_BYTES) {
+            try {
+              await reader.cancel();
+            } catch {
+              // ignore cancel error
+            }
+            throw new UpdateError("download_too_large");
+          }
+          chunks.push(Buffer.from(value));
+          const now = Date.now();
+          const pct = totalBytes > 0 ? Math.min(99, Math.floor((downloadedBytes / totalBytes) * 100)) : null;
+          if (now - lastEmitAt >= 150 || (pct !== null && pct !== lastPct)) {
+            lastEmitAt = now;
+            if (pct !== null) lastPct = pct;
+            const msg =
+              totalBytes > 0
+                ? `Downloading installer... ${pct}% (${formatMb(downloadedBytes)} / ${formatMb(totalBytes)})`
+                : `Downloading installer... ${formatMb(downloadedBytes)}`;
+            emitProgress("downloading", msg, downloadedBytes, totalBytes, pct);
+          }
+        }
+        fs.writeFileSync(archivePath, Buffer.concat(chunks));
+      } else {
+        const arrBuf = await pkgResp.arrayBuffer();
+        downloadedBytes = arrBuf.byteLength;
+        if (downloadedBytes > MAX_UPDATE_ARCHIVE_BYTES) {
+          throw new UpdateError("download_too_large");
+        }
+        fs.writeFileSync(archivePath, Buffer.from(arrBuf));
+      }
+      if (totalBytes === 0) totalBytes = downloadedBytes;
+      emitProgress(
+        "downloading",
+        `Download complete (${formatMb(downloadedBytes)}).`,
+        downloadedBytes,
+        totalBytes,
+        100
+      );
+    } catch (err) {
+      if (err instanceof UpdateError) throw err;
+      throw new UpdateError("download_failed");
+    }
+
+    // 3. Verify SHA-256 integrity before creating backup or launching installer
+    emitProgress("verifying", "Verifying SHA-256 cryptographic checksum...", downloadedBytes, totalBytes, 100);
+    if (!verifySha256(archivePath, expectedHash)) {
+      try {
+        fs.unlinkSync(archivePath);
+      } catch {
+        // ignore
+      }
+      throw new UpdateError("checksum_mismatch");
+    }
+
+    // 4. Create pre-update backup snapshot
+    emitProgress("backing_up", "Creating pre-update safety backup...", downloadedBytes, totalBytes, 100);
+    let backupPath: string | null = null;
+    if (opts.createPreUpdateBackupFn) {
+      try {
+        backupPath = await opts.createPreUpdateBackupFn();
+      } catch {
+        backupPath = null;
+      }
+    }
+
+    // 5. Write & launch detached OS installer helper script
+    const plat = (opts.platformName || process.platform).toLowerCase();
+    let relaunchExe = opts.relaunchExePath || "";
+    if (!relaunchExe && plat === "win32" && process.platform === "win32") {
+      const exeBase = path.basename(process.execPath).toLowerCase();
+      if (exeBase !== "node.exe" && exeBase !== "electron.exe" && exeBase.endsWith(".exe")) {
+        relaunchExe = process.execPath;
+      }
+    }
+    const installDir = opts.installDir || (relaunchExe ? path.dirname(relaunchExe) : undefined);
+
+    const helperScript = writeStandaloneHelperScript({
+      stagingRoot: stagingAbs,
+      installerPath: archivePath,
+      pid: process.pid,
+      platformName: opts.platformName,
+      installDir,
+      relaunchExePath: relaunchExe || undefined,
+    });
+
+    emitProgress(
+      "installing",
+      `Verified (SHA-256 OK). Closing ${appName} to install update and restart...`,
+      downloadedBytes,
+      totalBytes,
+      100
+    );
+
+    if (opts.spawnHelper !== false) {
+      const childEnv = {
+        ...process.env,
+        W5CDN_TARGET_PID: String(process.pid),
+        W5CDN_INSTALLER_PATH: archivePath,
+      };
+      if (plat === "win32") {
+        // Windows PowerShell 5.1 silently exits with code 0 without running -Command when spawned
+        // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the staged batch helper
+        // survives parent exit reliably, installs silently into installDir, and relaunches the app.
+        const comspec = process.env.ComSpec || "cmd.exe";
+        const child = spawn(comspec, ["/d", "/c", helperScript], {
           detached: true,
           stdio: "ignore",
+          windowsHide: true,
           env: childEnv,
-        }
-      );
-      child.unref();
+        });
+        child.unref();
+      } else {
+        const child = spawn(
+          "/bin/sh",
+          [
+            "-c",
+            'while kill -0 "$W5CDN_TARGET_PID" 2>/dev/null; do sleep 0.5; done; chmod +x "$W5CDN_INSTALLER_PATH" 2>/dev/null || true; if [ -n "$APPIMAGE" ]; then cp -f "$W5CDN_INSTALLER_PATH" "$APPIMAGE" && chmod +x "$APPIMAGE" && nohup "$APPIMAGE" >/dev/null 2>&1 & else nohup "$W5CDN_INSTALLER_PATH" >/dev/null 2>&1 & fi',
+          ],
+          {
+            detached: true,
+            stdio: "ignore",
+            env: childEnv,
+          }
+        );
+        child.unref();
+      }
+      if (opts.onRestartRequested) {
+        setTimeout(() => opts.onRestartRequested?.(), 400);
+      }
     }
-    if (opts.onRestartRequested) {
-      setTimeout(() => opts.onRestartRequested?.(), 400);
-    }
-  }
 
-  return {
-    ok: true,
-    mode: "standalone",
-    restart_required: true,
-    backup_created: backupPath !== null,
-    installer_path: archivePath,
-    helper_script: helperScript,
-    message: `Update verified (SHA-256 OK) and staged. ${appName} is closing to launch the update installer.`,
-  };
+    return {
+      ok: true,
+      mode: "standalone",
+      restart_required: true,
+      backup_created: backupPath !== null,
+      installer_path: archivePath,
+      helper_script: helperScript,
+      message: `Update verified (SHA-256 OK). ${appName} is closing to install the update and restart.`,
+    };
+  } catch (err) {
+    emitProgress("error", safeUpdateErrorMessage(err), 0, 0, null);
+    throw err;
+  }
 }
 
 /**
