@@ -428,7 +428,10 @@ export function writeStandaloneHelperScript(opts: {
     const scriptPath = path.join(opts.stagingRoot, "_apply_update.bat");
     const safeRelaunch = sanitizeBatchPath(opts.relaunchExePath);
     const rawInstallDir = opts.installDir || (safeRelaunch ? path.dirname(safeRelaunch) : "");
-    const safeInstallDir = sanitizeBatchPath(rawInstallDir).replace(/[\\/]+$/, "");
+    let safeInstallDir = sanitizeBatchPath(rawInstallDir);
+    while (safeInstallDir.endsWith("\\") || safeInstallDir.endsWith("/")) {
+      safeInstallDir = safeInstallDir.slice(0, -1);
+    }
     const lines = [
       "@echo off",
       "setlocal",
@@ -692,10 +695,10 @@ export async function applyStandaloneUpdate(opts: {
       };
       if (plat === "win32") {
         // Windows PowerShell 5.1 silently exits with code 0 without running -Command when spawned
-        // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the staged batch helper
-        // survives parent exit reliably, installs silently into installDir, and relaunches the app.
-        const comspec = process.env.ComSpec || "cmd.exe";
-        const child = spawn(comspec, ["/d", "/c", helperScript], {
+        // with detached: true (DETACHED_PROCESS). Spawning cmd.exe /d /c on the fixed local batch
+        // filename inside stagingAbs survives parent exit reliably, installs silently, and relaunches.
+        const child = spawn("cmd.exe", ["/d", "/c", "_apply_update.bat"], {
+          cwd: stagingAbs,
           detached: true,
           stdio: "ignore",
           windowsHide: true,
